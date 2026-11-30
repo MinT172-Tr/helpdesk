@@ -49,9 +49,10 @@ function renderTasks(tasks) {
     return `<div class="task ${t.status}" data-id="${t.id}">
       <span class="prio ${t.priority}" title="Ưu tiên: ${PRIO[t.priority]}"></span>
       <div>
-        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${t.customer && !t.title.toLowerCase().startsWith(t.customer.toLowerCase()) ? `<span class="cust">${esc(t.customer)}</span> – ` : ''}${esc(t.title)}</div>
+        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${t.customer && !t.title.toLowerCase().startsWith(t.customer.toLowerCase()) ? `<span class="cust">${esc(t.customer)}</span> – ` : ''}${esc(t.title)}${t.origin === 'easyhrm' ? '<span class="from-ehrm" title="Thẻ được giao cho bạn trên easyhrm, app tự thêm vào">từ easyhrm</span>' : ''}</div>
         <div class="meta">
           ${t.due_date ? `<span class="${overdue ? 'overdue' : ''}">Hạn ${fmtDate(t.due_date)}${overdue ? ' · quá hạn' : ''}</span>` : ''}
+          ${t.file_count ? `<span>${t.file_count} ảnh</span>` : ''}
           <span>Cập nhật ${esc(t.updated_at.slice(8, 10) + '/' + t.updated_at.slice(5, 7) + ' ' + t.updated_at.slice(11, 16))}</span>
         </div>
       </div>
@@ -76,6 +77,67 @@ $('#taskList').addEventListener('change', async e => {
   loadTasks();
   updateGreeting();
 });
+
+// ---------- Ảnh đính kèm (dán / kéo thả / chọn file) ----------
+const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const MAX_IMG = 10 * 1024 * 1024;
+let pendingImgs = []; // [{ file, url }] — ảnh chờ gửi cùng yêu cầu mới
+
+function pickImages(list, onError) {
+  const out = [];
+  for (const f of list || []) {
+    if (!IMG_TYPES.includes(f.type)) { onError?.(`"${f.name}" không phải ảnh PNG/JPG/GIF/WEBP`); continue; }
+    if (f.size > MAX_IMG) { onError?.(`"${f.name}" lớn hơn 10MB`); continue; }
+    // Ảnh dán từ clipboard thường tên "image.png" → đặt tên có thời gian cho dễ phân biệt
+    const name = /^image\.\w+$/i.test(f.name) || !f.name
+      ? `anh-dan-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}-${out.length + 1}.${f.type.split('/')[1].replace('jpeg', 'jpg')}`
+      : f.name;
+    out.push(new File([f], name, { type: f.type }));
+  }
+  return out;
+}
+const imagesFromClipboard = e => [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+const toPayload = f => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve({ name: f.name, type: f.type, data: r.result });
+  r.onerror = () => reject(new Error(`Không đọc được ảnh "${f.name}"`));
+  r.readAsDataURL(f);
+});
+const fmtSize = n => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function addPending(list) {
+  const imgs = pickImages(list, msg => quickInfo(msg, true));
+  if (pendingImgs.length + imgs.length > 20) { quickInfo('Tối đa 20 ảnh mỗi yêu cầu', true); return; }
+  pendingImgs.push(...imgs.map(file => ({ file, url: URL.createObjectURL(file) })));
+  renderPending();
+}
+function renderPending() {
+  $('#thumbs').innerHTML = pendingImgs.map((p, i) => `<div class="thumb" title="${esc(p.file.name)} · ${fmtSize(p.file.size)}">
+    <img src="${p.url}" alt="${esc(p.file.name)}"><button type="button" class="rm" data-rm="${i}" aria-label="Bỏ ảnh ${esc(p.file.name)}">×</button></div>`).join('');
+}
+function clearPending() { pendingImgs.forEach(p => URL.revokeObjectURL(p.url)); pendingImgs = []; renderPending(); }
+
+$('#thumbs').addEventListener('click', e => {
+  const b = e.target.closest('[data-rm]');
+  if (!b) return;
+  const [p] = pendingImgs.splice(Number(b.dataset.rm), 1);
+  URL.revokeObjectURL(p.url);
+  renderPending();
+});
+$('#attachInput').addEventListener('change', e => { addPending(e.target.files); e.target.value = ''; });
+$('#quickForm').addEventListener('paste', e => {
+  if (dest !== 'helpdesk') return;
+  const imgs = imagesFromClipboard(e);
+  if (!imgs.length) return; // dán chữ bình thường
+  e.preventDefault();
+  addPending(imgs);
+});
+function dropZone(el, onFiles) {
+  el.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); el.classList.add('drag'); } });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('drag'); });
+  el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('drag'); onFiles(e.dataTransfer.files); });
+}
+dropZone($('#attachZone'), addPending);
 
 // ---------- Chọn nơi tạo: Hỗ trợ | Quản trị dự án ----------
 const store = {
@@ -189,11 +251,14 @@ $('#quickForm').addEventListener('submit', async e => {
   const btn = $('#quickSave');
   btn.disabled = true;
   try {
+    const n = pendingImgs.length;
+    if (n) { quickInfo(`Đang chuẩn bị ${n} ảnh…`); body.files = await Promise.all(pendingImgs.map(p => toPayload(p.file))); }
     await api('/api/tasks', { method: 'POST', body });
     const project = e.target.project.value;
     e.target.reset();
     e.target.project.value = project;
-    quickInfo('Đã lưu. App sẽ tự đẩy lên easyhrm.');
+    clearPending();
+    quickInfo(`Đã lưu${n ? ` kèm ${n} ảnh` : ''}. App sẽ tự đẩy lên easyhrm.`);
     updateTitlePreview();
     e.target.title.focus();
     loadTasks();
@@ -237,8 +302,53 @@ async function openDetail(id) {
   for (const k of ['title', 'status', 'priority', 'customer', 'due_date', 'description', 'remote_ref']) form[k].value = current[k] ?? '';
   form.project_view.value = current.project || (current.remote_ref ? '(thẻ có sẵn)' : '');
   renderDetailExtras();
+  renderDetailFiles();
   dlg.showModal();
 }
+
+function renderDetailFiles() {
+  const files = current.files || [];
+  $('#dThumbs').innerHTML = files.map(f => {
+    const src = `/api/tasks/${current.id}/files/${f.id}`;
+    return `<div class="thumb" title="${esc(f.name)} · ${fmtSize(f.size)}">
+      <a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(f.name)}" loading="lazy"></a>
+      <span class="st ${f.synced ? 'ok' : ''}">${f.synced ? 'Đã lên easyhrm' : 'Chờ đồng bộ'}</span>
+      ${f.synced ? '' : `<button type="button" class="rm" data-frm="${f.id}" aria-label="Xoá ảnh ${esc(f.name)}">×</button>`}
+    </div>`;
+  }).join('');
+}
+
+async function uploadDetailImages(list) {
+  const imgs = pickImages(list, msg => alert(msg));
+  if (!imgs.length) return;
+  const s = $('#detailSync');
+  s.textContent = `Đang tải ${imgs.length} ảnh…`;
+  try {
+    current.files = await api(`/api/tasks/${current.id}/files`, { method: 'POST', body: { files: await Promise.all(imgs.map(toPayload)) } });
+    current.sync_status = 'pending';
+    renderDetailFiles();
+    renderDetailExtras();
+    loadTasks();
+  } catch (err) { s.textContent = err.message; s.className = 'sync-line err'; }
+}
+$('#dAttachInput').addEventListener('change', e => { uploadDetailImages(e.target.files); e.target.value = ''; });
+$('#detail').addEventListener('paste', e => {
+  const imgs = imagesFromClipboard(e);
+  if (!imgs.length) return;
+  e.preventDefault();
+  uploadDetailImages(imgs);
+});
+dropZone($('#dAttach'), uploadDetailImages);
+$('#dThumbs').addEventListener('click', async e => {
+  const b = e.target.closest('[data-frm]');
+  if (!b) return;
+  try {
+    await api(`/api/tasks/${current.id}/files/${b.dataset.frm}`, { method: 'DELETE' });
+    current.files = current.files.filter(f => String(f.id) !== b.dataset.frm);
+    renderDetailFiles();
+    loadTasks();
+  } catch (err) { alert(err.message); }
+});
 
 function renderDetailExtras() {
   const s = $('#detailSync');
@@ -356,6 +466,7 @@ async function pollStatus() {
     b.title = st.lastError || 'Trạng thái đồng bộ lên hotro.easyhrm.vn';
     if (st.running !== pollStatus.wasRunning && !dlg.open) refresh();
     pollStatus.wasRunning = st.running;
+    renderPull(st);
   } catch { /* server tắt hoặc chưa đăng nhập */ }
 }
 
@@ -369,6 +480,32 @@ function showLogin() {
   $('#loginForm').password.value = '';
   $('#loginForm').username.focus();
 }
+
+// ---------- Đồng bộ ngược từ kanban ----------
+let pullRequested = false;
+function renderPull(st) {
+  const p = st.pull || {};
+  const el = $('#pullInfo');
+  const btn = $('#pullBtn');
+  if (pullRequested && st.running) { el.textContent = 'Đang đọc kanban hỗ trợ…'; btn.disabled = true; return; }
+  btn.disabled = false;
+  if (pullRequested && !st.running) pullRequested = false;
+  if (p.error) { el.innerHTML = `<span class="err-text">Lỗi đọc kanban: ${esc(p.error)}</span>`; return; }
+  const last = p.last;
+  const at = p.at ? p.at.slice(11, 16) : null;
+  el.textContent = at
+    ? `Đã lấy từ kanban lúc ${at}${last ? ` · ${last.updated} cập nhật, ${last.imported} thẻ mới` : ''} · tự lấy mỗi 15 phút`
+    : 'Chưa lấy dữ liệu từ kanban';
+  // Có dữ liệu mới từ kanban → tải lại danh sách
+  if (p.at && renderPull.lastAt && p.at !== renderPull.lastAt && view === 'tasks' && !dlg.open) loadTasks();
+  renderPull.lastAt = p.at;
+}
+$('#pullBtn').addEventListener('click', async () => {
+  pullRequested = true;
+  $('#pullBtn').disabled = true;
+  $('#pullInfo').textContent = 'Đang đọc kanban hỗ trợ…';
+  await api('/api/pull', { method: 'POST' }).catch(err => showAlert(err.message));
+});
 
 // ---------- Lời chào + tóm tắt trong ngày ----------
 function describeCron(expr) {

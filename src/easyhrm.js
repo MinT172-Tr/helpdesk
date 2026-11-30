@@ -129,9 +129,9 @@ async function selectProjectFilter(page, project) {
   return true;
 }
 
-async function widenDateRange(page) {
+async function widenDateRange(page, days = LOOKBACK_DAYS) {
   const from = page.locator('input[type=date]').first();
-  const d = new Date(); d.setDate(d.getDate() - LOOKBACK_DAYS);
+  const d = new Date(); d.setDate(d.getDate() - days);
   const want = d.toLocaleDateString('en-CA');
   if ((await from.inputValue()) !== want) {
     await from.fill(want);
@@ -163,6 +163,45 @@ async function loadMore(page) {
   });
   await page.waitForTimeout(1500);
   return (await page.locator('.card .badge.font-monospace').count()) > before;
+}
+
+/** Đọc mọi thẻ đang hiển thị trên kanban (cột, mã, tiêu đề, người xử lý, cấp độ, mô tả). */
+async function readCards(page, project) {
+  return page.evaluate(project => [...document.querySelectorAll('.kanban-column')].flatMap(col => {
+    const column = (col.innerText || '').split('\n').map(s => s.trim()).find(Boolean) || '';
+    return [...col.querySelectorAll('.card')].map(card => {
+      const head = card.firstElementChild;
+      const codeEl = head?.querySelector('.badge.font-monospace');
+      if (!codeEl) return null;
+      const code = codeEl.textContent.trim();
+      const titleBox = codeEl.parentElement;
+      const title = (titleBox?.textContent || '').replace(code, '').replace(/\s+/g, ' ').trim();
+      const desc = card.children[1] && !card.children[1].querySelector('.badge') ? card.children[1].textContent.trim() : '';
+      return {
+        code, title, column, project,
+        assignee: card.querySelector('[title^="Người xử lý"]')?.textContent.trim() || null,
+        priority: card.querySelector('[title="Cấp độ"]')?.textContent.trim() || null,
+        description: desc.replace(/\n{3,}/g, '\n\n').slice(0, 10000),
+      };
+    }).filter(c => c && /^[A-Z][A-Z0-9]*-\d+$/.test(c.code));
+  }), project);
+}
+
+/**
+ * Quét kanban hỗ trợ để đồng bộ ngược: mọi dự án, thẻ tạo trong `days` ngày gần nhất.
+ * Cột đang mở tải đủ; cột "Hoàn thành" chỉ tải thêm vài trang (đủ để bắt thẻ vừa hoàn thành).
+ */
+export async function scanHelpdesk(page, auth, { days = 90, extraPages = 2 } = {}) {
+  await gotoKanban(page, auth);
+  await widenDateRange(page, days);
+  await searchTitle(page, '');
+  const all = new Map();
+  for (const project of await readProjects(page)) {
+    await selectProjectFilter(page, project);
+    for (let i = 0; i < extraPages; i++) if (!(await loadMore(page))) break;
+    for (const c of await readCards(page, project)) if (!all.has(c.code)) all.set(c.code, c);
+  }
+  return [...all.values()];
 }
 
 /** Tìm thẻ theo mã trên kanban (thử từng dự án, nới khoảng ngày, cuộn để tải thêm). */
@@ -235,8 +274,40 @@ function remoteDescription(task) {
   return [String(task.description || '').trim(), due].filter(Boolean).join('\n\n');
 }
 
+/** Đưa ảnh vào ô file (Blazor InputFile) rồi chờ easyhrm hiện tên file. */
+async function putFiles(scope, input, files) {
+  await input.setInputFiles(files.map(f => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer })));
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const text = await scope.innerText().catch(() => '');
+    if (files.every(f => text.includes(f.name.replace(/\.[^.]+$/, '')))) return true;
+    await scope.page().waitForTimeout(500);
+  }
+  return false; // không thấy tên file hiển thị — vẫn tiếp tục, kiểm tra lại ở bước sau
+}
+
+async function attachmentCount(page) {
+  const t = await page.evaluate(() => (document.body.innerText.match(/FILE ĐÍNH KÈM \((\d+)\)/i) || [])[1]);
+  return t === undefined ? null : Number(t);
+}
+
+/** Thêm ảnh vào thẻ đang mở (mục "File đính kèm" trong chi tiết thẻ). */
+async function attachToDrawer(page, files) {
+  const before = await attachmentCount(page);
+  const input = page.locator('input[type=file]:not(#file-upload)').last(); // ô "Kéo thả hoặc bấm để đính kèm"
+  await input.setInputFiles(files.map(f => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer })));
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(1000);
+    const now = await attachmentCount(page);
+    if (before !== null && now !== null && now >= before + files.length) return;
+  }
+  throw new Error('Chưa đính kèm được ảnh lên thẻ (easyhrm chưa nhận file) — sẽ thử lại');
+}
+
 async function createCard(page, task, onSubmitted) {
   const title = remoteTitle(task);
+  const files = task.files || [];
   await page.getByRole('button', { name: /Thêm yêu cầu/ }).click();
   const modal = page.locator('.helpdesk-modal').filter({ hasText: 'Tạo yêu cầu mới' }).first();
   await modal.waitFor({ state: 'visible' });
@@ -251,9 +322,10 @@ async function createCard(page, task, onSubmitted) {
   await modal.locator('select').filter({ has: page.locator('option', { hasText: 'Khẩn cấp' }) }).selectOption({ label: PRIORITY_TO_REMOTE[task.priority] });
   const desc = remoteDescription(task);
   if (desc) await modal.locator('textarea').first().fill(desc);
+  if (files.length) await putFiles(modal, modal.locator('input[type=file]').first(), files);
   await modal.getByRole('button', { name: 'Lưu', exact: true }).click();
-  // Đánh dấu "đã tạo" ngay khi bấm Lưu: nếu bước sau lỗi, lần thử lại chỉ tìm thẻ chứ không tạo trùng
-  await onSubmitted?.(title);
+  // Đánh dấu "đã tạo" (và ảnh đã gửi) ngay khi bấm Lưu: nếu bước sau lỗi, lần thử lại không tạo trùng / gửi trùng ảnh
+  await onSubmitted?.(title, files.map(f => f.id));
   try {
     await modal.waitFor({ state: 'hidden', timeout: 20000 });
   } catch {
@@ -288,9 +360,13 @@ export async function pushTask(page, task, auth, hooks = {}) {
   await gotoKanban(page, auth);
   let ref = task.remote_ref;
   let firstLink = !task.synced_at && !task.remote_created && !!ref;
+  let pendingFiles = task.files || [];
 
   if (!ref) {
-    if (!task.remote_created) await createCard(page, task, hooks.onCreated);
+    if (!task.remote_created) {
+      await createCard(page, task, hooks.onCreated);
+      pendingFiles = []; // ảnh đã đi kèm form tạo thẻ
+    }
     ref = await findCreatedCode(page, task);
     if (!ref) throw new Error('Đã tạo thẻ nhưng chưa tìm thấy mã thẻ — sẽ thử lại (không tạo trùng)');
     await hooks.onRef?.(ref);
@@ -308,6 +384,11 @@ export async function pushTask(page, task, auth, hooks = {}) {
     if (PRIORITY_FROM_REMOTE[remote.priority]) pull.priority = PRIORITY_FROM_REMOTE[remote.priority];
   } else {
     await setSelect(page, drawerPriority(page), PRIORITY_TO_REMOTE[task.priority]);
+  }
+  // Ảnh thêm sau khi thẻ đã có → đưa vào mục "File đính kèm" (trước khi đổi trạng thái, vì thẻ hoàn thành có thể bị khoá)
+  if (pendingFiles.length) {
+    await attachToDrawer(page, pendingFiles);
+    await hooks.onFilesSynced?.(pendingFiles.map(f => f.id));
   }
   const wantStatus = STATUS_TO_REMOTE[task.status];
   const alreadyDone = task.status === 'done' && DONE_REMOTE.includes(remote.status);

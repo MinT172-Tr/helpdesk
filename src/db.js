@@ -59,6 +59,14 @@ addColumn('users', 'projects_json', 'TEXT');                    // danh sách d�
 addColumn('users', 'display_name', 'TEXT');                     // tên hiển thị trên easyhrm (vd. Nguyễn Ngọc Minh)
 addColumn('users', 'pm_pulled_at', 'TEXT');
 addColumn('users', 'pm_error', 'TEXT');
+addColumn('users', 'hd_pulled_at', 'TEXT');                     // lần cuối đọc ngược kanban hỗ trợ
+addColumn('users', 'hd_error', 'TEXT');
+addColumn('tasks', 'origin', "TEXT NOT NULL DEFAULT 'app'");    // app | easyhrm (thêm tự động từ kanban)
+db.exec(`CREATE TABLE IF NOT EXISTS ignored_refs (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ref TEXT NOT NULL,
+  PRIMARY KEY (user_id, ref)
+)`); // thẻ người dùng đã xoá khỏi app → không tự thêm lại
 db.exec('CREATE INDEX IF NOT EXISTS ix_tasks_user ON tasks(user_id, status)');
 
 // ---------- Quản trị dự án (đọc từ /customer-kanban và /customer/{id}/kanban) ----------
@@ -130,7 +138,7 @@ export const deleteSession = tokenHash => db.prepare('DELETE FROM app_sessions W
 
 // ---------- Tasks (luôn lọc theo user) ----------
 export function listTasks(userId, { status, q } = {}) {
-  let sql = 'SELECT * FROM tasks WHERE user_id = ?';
+  let sql = 'SELECT tasks.*, (SELECT COUNT(*) FROM task_files f WHERE f.task_id = tasks.id) AS file_count FROM tasks WHERE user_id = ?';
   const args = [userId];
   if (status && STATUSES.includes(status)) { sql += ' AND status = ?'; args.push(status); }
   if (q) { sql += ' AND (title LIKE ? OR customer LIKE ? OR description LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
@@ -196,7 +204,9 @@ export function updateTask(userId, id, input) {
 }
 
 export function deleteTask(userId, id) {
-  if (!getTask(userId, id)) return false;
+  const t = getTask(userId, id);
+  if (!t) return false;
+  if (t.remote_ref) db.prepare('INSERT OR IGNORE INTO ignored_refs (user_id, ref) VALUES (?, ?)').run(userId, t.remote_ref);
   db.prepare('DELETE FROM task_notes WHERE task_id = ?').run(id);
   return db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0;
 }
@@ -209,6 +219,70 @@ export function addNote(userId, id, content) {
   db.prepare("UPDATE tasks SET updated_at = datetime('now','localtime'), sync_status = 'pending' WHERE id = ?").run(id);
   return getTask(userId, id);
 }
+
+// ---------- Đồng bộ ngược từ kanban hỗ trợ ----------
+const STATUS_FROM_REMOTE = { 'Yêu cầu mới': 'todo', 'Đã tiếp nhận': 'doing', 'Hoàn thành': 'done', 'Đã đóng': 'done' };
+const PRIORITY_FROM_REMOTE = { 'Thấp': 'low', 'Trung bình': 'normal', 'Cao': 'high', 'Khẩn cấp': 'urgent' };
+
+/** "KHÁCH HÀNG - Công việc" → { customer, title } (theo quy ước tiêu đề của app). */
+export function splitRemoteTitle(s) {
+  const t = String(s || '').replace(/\s+/g, ' ').trim();
+  const m = t.match(/^(.{2,120}?) - (.+)$/);
+  return m ? { customer: m[1].trim(), title: m[2].trim() } : { customer: null, title: t };
+}
+
+/**
+ * cards: [{ code, title, column, assignee, priority, description, project }]
+ * - Việc đã gắn thẻ (và không có thay đổi chờ đẩy lên) → cập nhật trạng thái / cấp độ / tiêu đề theo easyhrm.
+ * - Thẻ đang mở giao cho `me` mà app chưa có → thêm vào app.
+ */
+export function applyRemoteCards(userId, cards, me) {
+  const now = new Date().toLocaleString('sv-SE');
+  const linked = new Map(db.prepare('SELECT * FROM tasks WHERE user_id = ? AND remote_ref IS NOT NULL').all(userId).map(t => [t.remote_ref, t]));
+  const ignored = new Set(db.prepare('SELECT ref FROM ignored_refs WHERE user_id = ?').all(userId).map(r => r.ref));
+  const updated = [];
+  const imported = [];
+  db.exec('BEGIN');
+  try {
+    for (const c of cards) {
+      const t = linked.get(c.code);
+      if (t) {
+        if (t.sync_status !== 'synced') continue; // app đang có thay đổi chưa đẩy → ưu tiên bản trong app
+        const f = {};
+        let status = STATUS_FROM_REMOTE[c.column];
+        if (status === 'doing' && t.status === 'waiting') status = 'waiting'; // "Chờ phản hồi" cũng là "Đã tiếp nhận" trên easyhrm
+        if (status && status !== t.status) { f.status = status; f.done_at = status === 'done' ? now : null; }
+        const prio = PRIORITY_FROM_REMOTE[c.priority];
+        if (prio && prio !== t.priority) f.priority = prio;
+        if (c.title && c.title !== String(t.remote_title || '').replace(/\s+/g, ' ').trim()) {
+          f.remote_title = c.title;
+          const parts = splitRemoteTitle(c.title);
+          f.title = parts.title;
+          if (parts.customer) f.customer = parts.customer;
+        }
+        if (Object.keys(f).length) {
+          f.updated_at = now;
+          const cols = Object.keys(f);
+          db.prepare(`UPDATE tasks SET ${cols.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...cols.map(k => f[k]), t.id);
+          updated.push(c.code);
+        }
+        continue;
+      }
+      const open = c.column === 'Yêu cầu mới' || c.column === 'Đã tiếp nhận';
+      if (!me || c.assignee !== me || !open || ignored.has(c.code)) continue;
+      const parts = splitRemoteTitle(c.title);
+      db.prepare(`INSERT INTO tasks (user_id, title, customer, description, priority, status, remote_ref, remote_title, project,
+          sync_status, synced_at, origin) VALUES (?,?,?,?,?,?,?,?,?, 'synced', ?, 'easyhrm')`)
+        .run(userId, parts.title || c.code, parts.customer, c.description || null, PRIORITY_FROM_REMOTE[c.priority] || 'normal',
+          STATUS_FROM_REMOTE[c.column], c.code, c.title, c.project || null, now);
+      imported.push({ code: c.code, title: c.title });
+    }
+    db.prepare("UPDATE users SET hd_pulled_at = datetime('now','localtime'), hd_error = NULL WHERE id = ?").run(userId);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { updated, imported };
+}
+export const setPullError = (userId, msg) => db.prepare('UPDATE users SET hd_error = ? WHERE id = ?').run(msg, userId);
 
 // ---------- Sync (nội bộ, không qua API) ----------
 export function setSync(id, fields) {

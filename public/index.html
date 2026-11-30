@@ -101,6 +101,13 @@
         <label class="field hd-only">Mô tả chi tiết
           <textarea name="description" placeholder="Nội dung yêu cầu, MST, người liên hệ, lỗi gặp phải, các bước đã xử lý…" rows="3"></textarea>
         </label>
+        <div class="attach hd-only" id="attachZone">
+          <div class="thumbs" id="thumbs"></div>
+          <div class="attach-row">
+            <label class="btn small attach-btn"><input type="file" id="attachInput" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>Đính kèm ảnh</label>
+            <span class="muted small">hoặc dán ảnh (Ctrl+V) / kéo thả vào khung này — ảnh sẽ được đính kèm vào thẻ trên easyhrm</span>
+          </div>
+        </div>
         <p class="title-preview hd-only" id="titlePreview" aria-live="polite"></p>
         <details class="more hd-only">
           <summary>Gắn vào thẻ đã có trên easyhrm</summary>
@@ -127,6 +134,10 @@
       </div>
       <input id="search" type="search" placeholder="Tìm theo tên, khách hàng…" aria-label="Tìm công việc">
     </section>
+    <div class="pull-line">
+      <span id="pullInfo" class="muted small"></span>
+      <button class="btn ghost small" id="pullBtn" title="Đọc lại kanban hỗ trợ: cập nhật trạng thái thẻ đã gắn, thêm thẻ mới giao cho bạn"><svg><use href="#i-refresh"/></svg> Lấy từ kanban</button>
+    </div>
 
     <section id="taskList" class="sheet"></section>
   </main>
@@ -327,6 +338,14 @@
       <label class="field">Dự án <input name="project_view" disabled></label>
     </div>
     <label class="field">Mô tả <textarea name="description" rows="4"></textarea></label>
+    <div class="attach" id="dAttach">
+      <h4>Ảnh đính kèm</h4>
+      <div class="thumbs" id="dThumbs"></div>
+      <div class="attach-row">
+        <label class="btn small attach-btn"><input type="file" id="dAttachInput" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>Thêm ảnh</label>
+        <span class="muted small">hoặc dán ảnh (Ctrl+V) khi đang mở hộp này — ảnh mới sẽ được thêm vào thẻ trên easyhrm</span>
+      </div>
+    </div>
     <div class="sync-line" id="detailSync"></div>
     <div class="log">
       <h4>Nhật ký xử lý</h4>

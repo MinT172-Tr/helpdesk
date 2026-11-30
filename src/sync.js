@@ -1,12 +1,14 @@
 // Hàng đợi đồng bộ: chạy tuần tự, mỗi người dùng 1 phiên trình duyệt riêng.
 import * as db from './db.js';
-import { launch, openUserPage, gotoKanban, readProjects, pushTask } from './easyhrm.js';
+import notifier from 'node-notifier';
+import { launch, openUserPage, gotoKanban, readProjects, pushTask, scanHelpdesk } from './easyhrm.js';
 import { decrypt } from './secret.js';
+import { unsyncedFiles, markFilesSynced } from './files.js';
 
 let running = false;
 let again = false;
 const projectRefresh = new Set(); // userId cần lấy lại danh sách dự án
-export const syncState = { running: false, lastRun: null, errors: {} }; // errors: userId → message
+export const syncState = { running: false, lastRun: null, errors: {}, lastPull: {} }; // errors/lastPull: theo userId
 
 export function enqueue() {
   if (running) { again = true; return; }
@@ -16,6 +18,29 @@ export function enqueue() {
 export function refreshProjects(userId) {
   projectRefresh.add(userId);
   enqueue();
+}
+
+const pullQueue = new Set(); // userId cần đọc ngược kanban hỗ trợ
+export function pullHelpdesk(userId) {
+  pullQueue.add(userId);
+  enqueue();
+}
+
+async function pullUser(page, user, auth) {
+  try {
+    const cards = await scanHelpdesk(page, auth);
+    const r = db.applyRemoteCards(user.id, cards, user.display_name);
+    syncState.lastPull[user.id] = { at: new Date().toISOString(), scanned: cards.length, updated: r.updated.length, imported: r.imported.length };
+    if (r.imported.length) {
+      notifier.notify({
+        title: `${r.imported.length} yêu cầu mới giao cho bạn trên easyhrm`,
+        message: r.imported.slice(0, 3).map(c => `• ${c.code} ${c.title}`).join('\n'),
+        appID: 'Helpdesk Notes', sound: true, wait: false,
+      });
+    }
+  } catch (e) {
+    db.setPullError(user.id, String(e.message || e).split('\n')[0].slice(0, 300));
+  }
 }
 
 export const authOf = user => ({
@@ -39,8 +64,10 @@ async function syncUser(browser, userId, ids) {
       if (!task) continue;
       db.setSync(id, { sync_status: 'syncing', sync_error: null });
       try {
+        task.files = unsyncedFiles(userId, id);
         const r = await pushTask(page, task, auth, {
-          onCreated: title => db.setSync(id, { remote_created: 1, remote_title: title }),
+          onCreated: (title, fileIds = []) => { db.setSync(id, { remote_created: 1, remote_title: title }); markFilesSynced(fileIds); },
+          onFilesSynced: ids => markFilesSynced(ids),
           onRef: ref => db.setSync(id, { remote_ref: ref }),
         });
         const fields = { sync_status: 'synced', sync_error: null, remote_ref: r.ref, synced_at: new Date().toLocaleString('sv-SE') };
@@ -56,6 +83,11 @@ async function syncUser(browser, userId, ids) {
         db.setSync(id, { sync_status: 'error', sync_error: msg });
         syncState.errors[userId] = msg;
       }
+    }
+    // Đọc ngược sau khi đã đẩy xong thay đổi của app (để không ghi đè việc người dùng vừa sửa)
+    if (pullQueue.has(userId)) {
+      pullQueue.delete(userId);
+      await pullUser(page, db.getUser(userId), auth);
     }
   } catch (e) {
     const msg = String(e.message || e).split('\n')[0].slice(0, 300);
@@ -73,7 +105,7 @@ async function run() {
     do {
       again = false;
       const byUser = db.pendingSyncByUser();
-      for (const uid of projectRefresh) if (!byUser.has(uid)) byUser.set(uid, []);
+      for (const uid of [...projectRefresh, ...pullQueue]) if (!byUser.has(uid)) byUser.set(uid, []);
       if (!byUser.size) break;
       browser ??= await launch();
       for (const [userId, ids] of byUser) await syncUser(browser, userId, ids);

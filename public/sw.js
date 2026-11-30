@@ -1,6 +1,6 @@
 // Service worker tối giản: cho phép cài app (PWA) và mở được giao diện khi mạng chập chờn.
 // Không bao giờ cache /api (dữ liệu cá nhân, luôn lấy mới).
-const CACHE = 'hn-shell-v2';
+const CACHE = 'hn-shell-v3';
 const SHELL = ['/', '/style.css', '/app.js', '/pm.js', '/meetings.js', '/manifest.webmanifest', '/icons/icon.svg'];
 
 self.addEventListener('install', e => {

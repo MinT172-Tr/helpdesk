@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import * as db from './db.js';
-import { enqueue, syncState, refreshProjects } from './sync.js';
+import { enqueue, syncState, refreshProjects, pullHelpdesk } from './sync.js';
+const HD_PULL_CRON = process.env.HD_PULL_CRON || '*/15 7-19 * * 1-6';
 import { startReminder, notify } from './reminder.js';
 import { verifyLogin, saveCookies, clearSession, InvalidCredentials } from './easyhrm.js';
 import { encrypt, newToken, hashToken } from './secret.js';
@@ -12,6 +13,7 @@ import cron from 'node-cron';
 import * as pm from './pmdb.js';
 import { pmPull, pmPush, pmState } from './pm.js';
 import * as mt from './meetings.js';
+import * as files from './files.js';
 
 const PORT = Number(process.env.PORT || 5080);
 // Mặc định chỉ localhost. Đặt HOST=0.0.0.0 để đồng nghiệp trong mạng LAN dùng chung (nên đặt sau HTTPS).
@@ -34,7 +36,7 @@ app.use((req, res, next) => {
     "style-src 'self' https://fonts.googleapis.com",
     "style-src-attr 'unsafe-inline'", // chỉ cho thuộc tính style="" (độ dài thanh biểu đồ), không cho <style>/script inline
     "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "connect-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
@@ -43,7 +45,15 @@ app.use((req, res, next) => {
   if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
   next();
 });
-app.use(express.json({ limit: '200kb' }));
+// Body JSON nhỏ cho mọi API; riêng tạo việc / thêm ảnh được tới 45MB (ảnh base64, tối đa 10MB/ảnh)
+const smallJson = express.json({ limit: '200kb' });
+const bigJson = express.json({ limit: '45mb' });
+// (chỉ khi đã đăng nhập — người lạ không gửi được body lớn)
+app.use((req, res, next) => {
+  const big = req.method === 'POST' && /^\/api\/tasks(\/\d+\/files)?$/.test(req.path);
+  const token = big && readCookie(req, COOKIE);
+  return (token && db.sessionUser(hashToken(token)) ? bigJson : smallJson)(req, res, next);
+});
 app.use(express.static(join(dirname(fileURLToPath(import.meta.url)), '..', 'public'), {
   setHeaders: (res, path) => { if (/sw\.js$|\.html$/.test(path)) res.setHeader('Cache-Control', 'no-cache'); },
 }));
@@ -93,6 +103,7 @@ app.post('/api/auth/login', wrap(async (req, res) => {
   db.createSession(hashToken(token), user.id, SESSION_DAYS);
   setSessionCookie(req, res, token, SESSION_DAYS * 86400);
   refreshProjects(user.id);
+  pullHelpdesk(user.id);
   if (!user.pm_pulled_at) pmPull(user.id);
   res.json({ username: user.username, remember: Boolean(user.password_enc) });
 }));
@@ -127,15 +138,52 @@ const idOf = req => Number(req.params.id);
 app.get('/api/tasks', wrap((req, res) => res.json(db.listTasks(uid(req), req.query))));
 app.get('/api/tasks/:id', wrap((req, res) => {
   const t = db.getTask(uid(req), idOf(req));
-  t ? res.json(t) : res.status(404).json({ error: 'Không tìm thấy' });
+  if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
+  res.json({ ...t, files: files.listFiles(uid(req), t.id) });
 }));
-app.post('/api/tasks', wrap((req, res) => { const t = db.createTask(uid(req), req.body); enqueue(); res.status(201).json(t); }));
+app.post('/api/tasks', wrap((req, res) => {
+  const t = db.createTask(uid(req), req.body);
+  try {
+    files.saveFiles(uid(req), t.id, req.body.files); // ảnh dán vào lúc tạo → đi kèm form tạo thẻ trên easyhrm
+  } catch (e) {
+    db.deleteTask(uid(req), t.id);
+    throw e;
+  }
+  enqueue();
+  res.status(201).json({ ...t, files: files.listFiles(uid(req), t.id) });
+}));
+
+// ---------- Ảnh đính kèm ----------
+app.post('/api/tasks/:id/files', wrap((req, res) => {
+  const t = db.getTask(uid(req), idOf(req));
+  if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
+  files.saveFiles(uid(req), t.id, req.body.files);
+  db.setSync(t.id, { sync_status: 'pending', sync_error: null }); // đẩy ảnh mới lên thẻ
+  enqueue();
+  res.status(201).json(files.listFiles(uid(req), t.id));
+}));
+app.get('/api/tasks/:id/files/:fid', (req, res) => {
+  const f = files.getFile(uid(req), idOf(req), Number(req.params.fid));
+  if (!f) return res.status(404).end();
+  res.setHeader('Content-Type', f.mime);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.sendFile(f.path);
+});
+app.delete('/api/tasks/:id/files/:fid', (req, res) => {
+  const r = files.deleteFile(uid(req), idOf(req), Number(req.params.fid));
+  if (r === 'synced') return res.status(409).json({ error: 'Ảnh đã đưa lên easyhrm — xoá trực tiếp trên easyhrm' });
+  res.status(r === 'ok' ? 204 : 404).end();
+});
 app.put('/api/tasks/:id', wrap((req, res) => {
   const t = db.updateTask(uid(req), idOf(req), req.body);
   if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
   enqueue(); res.json(t);
 }));
-app.delete('/api/tasks/:id', wrap((req, res) => res.status(db.deleteTask(uid(req), idOf(req)) ? 204 : 404).end()));
+app.delete('/api/tasks/:id', wrap((req, res) => {
+  if (db.getTask(uid(req), idOf(req))) files.deleteTaskFiles(uid(req), idOf(req));
+  res.status(db.deleteTask(uid(req), idOf(req)) ? 204 : 404).end();
+}));
 app.post('/api/tasks/:id/notes', wrap((req, res) => {
   const t = db.addNote(uid(req), idOf(req), req.body.content);
   if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
@@ -143,6 +191,7 @@ app.post('/api/tasks/:id/notes', wrap((req, res) => {
 }));
 
 app.post('/api/sync', (req, res) => { enqueue(); res.json({ ok: true }); });
+app.post('/api/pull', (req, res) => { pullHelpdesk(uid(req)); res.json({ ok: true }); });
 app.get('/api/projects', (req, res) => res.json(db.userProjects(uid(req))));
 app.post('/api/projects/refresh', (req, res) => { refreshProjects(uid(req)); res.json({ ok: true }); });
 app.get('/api/status', (req, res) => res.json({
@@ -151,6 +200,12 @@ app.get('/api/status', (req, res) => res.json({
   lastError: syncState.errors[uid(req)] || null,
   reminderCron: process.env.REMINDER_CRON || '30 8,16 * * 1-5',
   publicUrl: publicUrl(),
+  pull: {
+    at: req.user.hd_pulled_at || null,
+    error: db.getUser(uid(req))?.hd_error || null,
+    last: syncState.lastPull[uid(req)] || null,
+    cron: HD_PULL_CRON,
+  },
 }));
 
 // Link public hiện tại do scripts/public-tunnel.ps1 ghi ra (đổi mỗi lần mở tunnel)
@@ -200,6 +255,13 @@ app.put('/api/meetings/:id', wrap((req, res) => {
 }));
 app.delete('/api/meetings/:id', wrap((req, res) => res.status(mt.deleteMeeting(uid(req), idOf(req)) ? 204 : 404).end()));
 
+// Lỗi đọc body (quá lớn / JSON hỏng) → trả JSON tiếng Việt
+app.use((err, req, res, next) => {
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Dữ liệu quá lớn (ảnh tối đa 10MB/ảnh)' });
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Dữ liệu gửi lên không hợp lệ' });
+  next(err);
+});
+
 app.listen(PORT, HOST, () => {
   console.log(`Helpdesk Notes: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   startReminder(PORT);
@@ -213,4 +275,9 @@ app.listen(PORT, HOST, () => {
   pmPush();
   console.log(`[pm] Lịch đọc dự án: ${PM_CRON}`);
   cron.schedule('* * * * *', () => { try { mt.remindUpcoming(PORT); } catch (e) { console.error('[meetings]', e.message); } });
+  // Hỗ trợ: đọc ngược kanban định kỳ; khi khởi động thì đọc nếu cũ hơn 15 phút
+  if (cron.validate(HD_PULL_CRON)) cron.schedule(HD_PULL_CRON, () => db.listUsers().forEach(u => pullHelpdesk(u.id)));
+  const hdStale = u => !u.hd_pulled_at || Date.now() - new Date(u.hd_pulled_at.replace(' ', 'T')).getTime() > 15 * 60_000;
+  db.listUsers().filter(hdStale).forEach(u => pullHelpdesk(u.id));
+  console.log(`[sync] Lịch đọc ngược kanban hỗ trợ: ${HD_PULL_CRON}`);
 });
