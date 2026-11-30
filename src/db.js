@@ -1,0 +1,247 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const dataDir = join(root, 'data');
+mkdirSync(join(dataDir, 'sessions'), { recursive: true });
+
+export const db = new DatabaseSync(join(dataDir, 'tasks.db'));
+db.exec(`
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,   -- tài khoản hotro.easyhrm.vn
+  password_enc TEXT,                              -- chỉ lưu khi chọn "Ghi nhớ"
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  last_login TEXT
+);
+CREATE TABLE IF NOT EXISTS app_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  customer TEXT,
+  description TEXT,
+  priority TEXT NOT NULL DEFAULT 'normal',      -- low | normal | high | urgent
+  status TEXT NOT NULL DEFAULT 'todo',          -- todo | doing | waiting | done
+  due_date TEXT,                                -- YYYY-MM-DD
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  done_at TEXT,
+  sync_status TEXT NOT NULL DEFAULT 'pending',  -- pending | syncing | synced | error
+  sync_error TEXT,
+  remote_ref TEXT,
+  synced_at TEXT
+);
+CREATE TABLE IF NOT EXISTS task_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  synced INTEGER NOT NULL DEFAULT 0
+);
+`);
+// Nâng cấp DB phiên bản cũ
+function addColumn(table, name, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
+}
+addColumn('tasks', 'user_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE');
+addColumn('tasks', 'project', 'TEXT');                          // dự án trên easyhrm (khi tạo thẻ mới)
+addColumn('tasks', 'remote_title', 'TEXT');                     // tiêu đề thẻ trên easyhrm (để tìm lại)
+addColumn('tasks', 'remote_created', 'INTEGER NOT NULL DEFAULT 0'); // đã bấm Lưu tạo thẻ (chống tạo trùng)
+addColumn('users', 'projects_json', 'TEXT');                    // danh sách dự án lấy từ easyhrm
+addColumn('users', 'display_name', 'TEXT');                     // tên hiển thị trên easyhrm (vd. Nguyễn Ngọc Minh)
+addColumn('users', 'pm_pulled_at', 'TEXT');
+addColumn('users', 'pm_error', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS ix_tasks_user ON tasks(user_id, status)');
+
+// ---------- Quản trị dự án (đọc từ /customer-kanban và /customer/{id}/kanban) ----------
+db.exec(`
+CREATE TABLE IF NOT EXISTS pm_projects (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  customer_id INTEGER NOT NULL,
+  name TEXT NOT NULL, solution TEXT, owner TEXT, status TEXT, status_note TEXT,
+  done INTEGER, total INTEGER, period TEXT, paused INTEGER NOT NULL DEFAULT 0,
+  pulled_at TEXT,
+  PRIMARY KEY (user_id, customer_id)
+);
+CREATE TABLE IF NOT EXISTS pm_phases (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  customer_id INTEGER NOT NULL,
+  pos INTEGER NOT NULL,
+  name TEXT NOT NULL, date_from TEXT, date_to TEXT, badges TEXT, activated INTEGER NOT NULL DEFAULT 1, task_count INTEGER,
+  PRIMARY KEY (user_id, customer_id, pos)
+);
+CREATE TABLE IF NOT EXISTS pm_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  customer_id INTEGER NOT NULL,
+  code INTEGER,                         -- #1423; NULL = đang chờ tạo trên easyhrm
+  phase TEXT NOT NULL,
+  title TEXT NOT NULL,
+  assignee TEXT, status TEXT, priority TEXT, note TEXT, time_label TEXT,
+  pending_status TEXT,                  -- trạng thái chờ đẩy lên easyhrm
+  assign_to TEXT,                       -- người được giao khi tạo mới
+  remote_created INTEGER NOT NULL DEFAULT 0,
+  sync_error TEXT,
+  UNIQUE (user_id, customer_id, code)
+);
+`);
+
+export const STATUSES = ['todo', 'doing', 'waiting', 'done'];
+export const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
+
+// ---------- Users & sessions ----------
+export function upsertUser(username, passwordEnc) {
+  db.prepare(`INSERT INTO users (username, password_enc, last_login) VALUES (?, ?, datetime('now','localtime'))
+    ON CONFLICT(username) DO UPDATE SET password_enc = excluded.password_enc, last_login = excluded.last_login`).run(username, passwordEnc);
+  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  // Việc tạo trước khi có đăng nhập (bản cũ) thuộc về người đăng nhập đầu tiên
+  db.prepare('UPDATE tasks SET user_id = ? WHERE user_id IS NULL').run(user.id);
+  return user;
+}
+export const getUser = id => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+export const listUsers = () => db.prepare('SELECT * FROM users').all();
+export function setUserProjects(userId, projects) {
+  db.prepare('UPDATE users SET projects_json = ? WHERE id = ?').run(JSON.stringify(projects), userId);
+}
+export function userProjects(userId) {
+  const u = getUser(userId);
+  const projects = u?.projects_json ? JSON.parse(u.projects_json) : [];
+  const last = db.prepare("SELECT project FROM tasks WHERE user_id = ? AND project IS NOT NULL ORDER BY id DESC LIMIT 1").get(userId)?.project;
+  return { projects, defaultProject: last && projects.includes(last) ? last : projects[0] || null };
+}
+
+export function createSession(tokenHash, userId, days) {
+  db.prepare("DELETE FROM app_sessions WHERE expires_at < datetime('now','localtime')").run();
+  db.prepare(`INSERT INTO app_sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now','localtime','+${Number(days)} days'))`).run(tokenHash, userId);
+}
+export function sessionUser(tokenHash) {
+  return db.prepare(`SELECT u.* FROM app_sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > datetime('now','localtime')`).get(tokenHash);
+}
+export const deleteSession = tokenHash => db.prepare('DELETE FROM app_sessions WHERE token_hash = ?').run(tokenHash);
+
+// ---------- Tasks (luôn lọc theo user) ----------
+export function listTasks(userId, { status, q } = {}) {
+  let sql = 'SELECT * FROM tasks WHERE user_id = ?';
+  const args = [userId];
+  if (status && STATUSES.includes(status)) { sql += ' AND status = ?'; args.push(status); }
+  if (q) { sql += ' AND (title LIKE ? OR customer LIKE ? OR description LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  sql += " ORDER BY CASE status WHEN 'done' THEN 1 ELSE 0 END, CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, COALESCE(due_date,'9999'), id DESC";
+  return db.prepare(sql).all(...args);
+}
+
+export function getTask(userId, id) {
+  const task = db.prepare('SELECT * FROM tasks WHERE id = ? AND user_id = ?').get(id, userId);
+  if (task) task.notes = db.prepare('SELECT * FROM task_notes WHERE task_id = ? ORDER BY id').all(id);
+  return task;
+}
+
+function clean(input) {
+  const t = {};
+  if (input.title !== undefined) t.title = String(input.title).trim().slice(0, 300);
+  if (input.customer !== undefined) t.customer = String(input.customer ?? '').trim().slice(0, 200) || null;
+  if (input.description !== undefined) t.description = String(input.description ?? '').slice(0, 10000) || null;
+  if (input.priority !== undefined && PRIORITIES.includes(input.priority)) t.priority = input.priority;
+  if (input.status !== undefined && STATUSES.includes(input.status)) t.status = input.status;
+  if (input.due_date !== undefined) t.due_date = /^\d{4}-\d{2}-\d{2}$/.test(input.due_date) ? input.due_date : null;
+  if (input.project !== undefined) t.project = String(input.project ?? '').trim().slice(0, 200) || null;
+  if (input.remote_ref !== undefined) {
+    const ref = String(input.remote_ref ?? '').trim().toUpperCase();
+    if (ref && !/^[A-Z][A-Z0-9]*-\d+$/.test(ref)) throw new Error('Mã thẻ không hợp lệ (vd. DACT-1645)');
+    t.remote_ref = ref || null;
+  }
+  return t;
+}
+
+export function createTask(userId, input) {
+  const t = clean(input);
+  if (!t.title && t.remote_ref) t.title = t.remote_ref; // sẽ lấy tiêu đề thật từ easyhrm khi đồng bộ
+  if (!t.title) throw new Error('Thiếu tiêu đề công việc');
+  t.user_id = userId;
+  const cols = Object.keys(t);
+  const r = db.prepare(`INSERT INTO tasks (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map(c => t[c]));
+  const id = Number(r.lastInsertRowid);
+  if (t.status === 'done') db.prepare("UPDATE tasks SET done_at = datetime('now','localtime') WHERE id = ?").run(id);
+  return getTask(userId, id);
+}
+
+export function updateTask(userId, id, input) {
+  const before = getTask(userId, id);
+  if (!before) return null;
+  const t = clean(input);
+  if (t.title === '') throw new Error('Thiếu tiêu đề công việc');
+  // Đã gắn/tạo thẻ rồi thì không đổi được dự án; đổi mã thẻ = gắn sang thẻ khác
+  if (before.remote_ref || before.remote_created) delete t.project;
+  if (t.remote_ref !== undefined && t.remote_ref === before.remote_ref) delete t.remote_ref;
+  if (t.remote_ref !== undefined) { t.remote_title = null; t.synced_at = null; }
+  const cols = Object.keys(t);
+  if (cols.length) {
+    db.prepare(`UPDATE tasks SET ${cols.map(c => `${c} = ?`).join(', ')}, updated_at = datetime('now','localtime'), sync_status = 'pending' WHERE id = ?`)
+      .run(...cols.map(c => t[c]), id);
+  }
+  if (t.status && t.status !== before.status) {
+    db.prepare(`UPDATE tasks SET done_at = ${t.status === 'done' ? "datetime('now','localtime')" : 'NULL'} WHERE id = ?`).run(id);
+  }
+  return getTask(userId, id);
+}
+
+export function deleteTask(userId, id) {
+  if (!getTask(userId, id)) return false;
+  db.prepare('DELETE FROM task_notes WHERE task_id = ?').run(id);
+  return db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0;
+}
+
+export function addNote(userId, id, content) {
+  const text = String(content ?? '').trim().slice(0, 5000);
+  if (!text) throw new Error('Ghi chú trống');
+  if (!getTask(userId, id)) return null;
+  db.prepare('INSERT INTO task_notes (task_id, content) VALUES (?, ?)').run(id, text);
+  db.prepare("UPDATE tasks SET updated_at = datetime('now','localtime'), sync_status = 'pending' WHERE id = ?").run(id);
+  return getTask(userId, id);
+}
+
+// ---------- Sync (nội bộ, không qua API) ----------
+export function setSync(id, fields) {
+  const cols = Object.keys(fields);
+  db.prepare(`UPDATE tasks SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map(c => fields[c]), id);
+}
+export const markNotesSynced = id => db.prepare('UPDATE task_notes SET synced = 1 WHERE task_id = ?').run(id);
+export function pendingSyncByUser() {
+  const rows = db.prepare("SELECT id, user_id FROM tasks WHERE sync_status IN ('pending','error') AND user_id IS NOT NULL ORDER BY id").all();
+  const map = new Map();
+  for (const r of rows) map.set(r.user_id, [...(map.get(r.user_id) || []), r.id]);
+  return map;
+}
+
+export const openTasks = userId => db.prepare("SELECT * FROM tasks WHERE user_id = ? AND status != 'done' ORDER BY COALESCE(due_date,'9999'), id").all(userId);
+
+export function stats(userId) {
+  const today = new Date().toLocaleDateString('en-CA');
+  const one = (sql, ...a) => db.prepare(sql).get(userId, ...a).n;
+  const byStatus = Object.fromEntries(STATUSES.map(s => [s, one('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status = ?', s)]));
+  const byPriority = Object.fromEntries(PRIORITIES.map(p => [p, one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status != 'done' AND priority = ?", p)]));
+  const overdue = one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status != 'done' AND due_date < ?", today);
+  const dueToday = one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status != 'done' AND due_date = ?", today);
+  const syncErrors = one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND sync_status = 'error'");
+  const syncPending = one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND sync_status IN ('pending','syncing')");
+  const days = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const key = d.toLocaleDateString('en-CA');
+    days.push({
+      date: key,
+      created: one('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND substr(created_at,1,10) = ?', key),
+      done: one('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND substr(done_at,1,10) = ?', key),
+    });
+  }
+  const topCustomers = db.prepare("SELECT customer, COUNT(*) n FROM tasks WHERE user_id = ? AND status != 'done' AND customer IS NOT NULL GROUP BY customer ORDER BY n DESC LIMIT 5").all(userId);
+  return { byStatus, byPriority, overdue, dueToday, syncErrors, syncPending, days, topCustomers, open: byStatus.todo + byStatus.doing + byStatus.waiting };
+}

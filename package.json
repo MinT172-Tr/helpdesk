@@ -1,0 +1,20 @@
+{
+  "name": "helpdesk-notes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ghi chú công việc đang xử lý, tự đồng bộ lên hotro.easyhrm.vn, nhắc hẹn hằng ngày, dashboard",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "inspect": "node --disable-warning=ExperimentalWarning scripts/inspect.js",
+    "setup": "npm install && npx playwright install chromium"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "node-cron": "^3.0.3",
+    "node-notifier": "^10.0.1",
+    "playwright": "^1.49.1"
+  }
+}

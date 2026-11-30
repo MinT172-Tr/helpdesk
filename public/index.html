@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Helpdesk Notes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<section id="loginScreen" class="login hidden">
+  <div class="login-aside">
+    <div class="wordmark light">Helpdesk <em>Notes</em></div>
+    <p class="login-quote">Ghi lại việc đang xử lý trong vài giây.<br>Phần còn lại để app lo: đẩy lên easyhrm, nhắc việc mỗi sáng, tổng hợp tiến độ dự án.</p>
+  </div>
+  <form id="loginForm" class="login-card">
+    <h1>Đăng nhập</h1>
+    <p class="muted">Dùng tài khoản <b>hotro.easyhrm.vn</b> của bạn. Mỗi người có danh sách công việc riêng.</p>
+    <label class="field">Tài khoản <input name="username" autocomplete="username" required autofocus></label>
+    <label class="field">Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
+    <label class="check"><input type="checkbox" name="remember" checked> Ghi nhớ để tự đăng nhập lại khi phiên easyhrm hết hạn</label>
+    <div id="loginError" class="form-error hidden" role="alert"></div>
+    <button class="btn primary block" type="submit" id="loginBtn">Đăng nhập</button>
+    <p class="hint">Mật khẩu được kiểm tra trực tiếp với easyhrm. Nếu ghi nhớ, mật khẩu được mã hoá và chỉ lưu trên máy chạy app.</p>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+<header class="top">
+  <div class="top-inner">
+    <div class="wordmark">Helpdesk <em>Notes</em></div>
+    <nav class="tabs" aria-label="Chuyển trang">
+      <button class="tab active" data-view="tasks">Công việc</button>
+      <button class="tab" data-view="projects">Dự án</button>
+      <button class="tab" data-view="dashboard">Thống kê</button>
+    </nav>
+    <div class="sync" id="syncBadge" title="Trạng thái đồng bộ lên hotro.easyhrm.vn"><i></i><span>…</span></div>
+    <div class="user">
+      <span class="avatar" id="avatar" aria-hidden="true"></span>
+      <span id="whoami"></span>
+      <button id="logoutBtn" class="icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg><use href="#i-out"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<div class="page">
+  <section class="greeting">
+    <h1 id="greetTitle">Xin chào</h1>
+    <p id="greetLine" class="muted"></p>
+  </section>
+
+  <div id="alert" class="notice hidden" role="status"></div>
+
+  <main id="view-tasks" class="view">
+    <section class="composer">
+      <div class="dest" id="destSwitch" role="radiogroup" aria-label="Tạo vào">
+        <button type="button" data-dest="helpdesk" class="seg active" role="radio" aria-checked="true">Yêu cầu hỗ trợ</button>
+        <button type="button" data-dest="pm" class="seg" role="radio" aria-checked="false">Task dự án</button>
+      </div>
+      <form id="quickForm" class="quick">
+        <input name="title" class="title-field" placeholder="Bạn đang xử lý việc gì?" maxlength="300" autocomplete="off" aria-label="Tên công việc">
+        <div class="pm-fields pm-only">
+          <label class="field">Dự án <select id="qProject"></select></label>
+          <label class="field">Giai đoạn <select id="qPhase"></select></label>
+          <label class="field">Giao cho <select id="qAssign"></select></label>
+          <label class="field">Trạng thái
+            <select id="qStatus">
+              <option>Mới</option><option selected>Đang làm</option><option>Vướng mắc</option><option>Chờ soát</option><option>Hoàn thành</option>
+            </select>
+          </label>
+        </div>
+        <div class="hd-fields hd-only">
+          <label class="field">Khách hàng <input name="customer" placeholder="Tên đơn vị" maxlength="200"></label>
+          <label class="field">Ưu tiên
+            <select name="priority">
+              <option value="normal">Trung bình</option>
+              <option value="high">Cao</option>
+              <option value="urgent">Khẩn cấp</option>
+              <option value="low">Thấp</option>
+            </select>
+          </label>
+          <label class="field">Hạn xử lý <input name="due_date" type="date"></label>
+          <label class="field">Dự án easyhrm <select name="project" id="projectSelect"></select></label>
+        </div>
+        <details class="more hd-only">
+          <summary>Thêm mô tả hoặc gắn thẻ có sẵn</summary>
+          <div class="more-body">
+            <label class="field">Mã thẻ có sẵn <input name="remote_ref" placeholder="vd. DACT-1645 — để trống để tạo thẻ mới" maxlength="30" autocomplete="off"></label>
+            <label class="field">Mô tả <textarea name="description" placeholder="Chi tiết yêu cầu, thông tin khách hàng…" rows="3"></textarea></label>
+          </div>
+        </details>
+        <div class="composer-foot">
+          <div id="quickInfo" class="quick-info" role="status"></div>
+          <button class="btn primary" type="submit" id="quickSave">Lưu</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="toolbar">
+      <div class="filters" id="filters" role="tablist">
+        <button data-status="" class="chip active">Chưa xong</button>
+        <button data-status="todo" class="chip">Cần làm</button>
+        <button data-status="doing" class="chip">Đang làm</button>
+        <button data-status="waiting" class="chip">Chờ phản hồi</button>
+        <button data-status="done" class="chip">Đã xong</button>
+        <button data-status="all" class="chip">Tất cả</button>
+      </div>
+      <input id="search" type="search" placeholder="Tìm theo tên, khách hàng…" aria-label="Tìm công việc">
+    </section>
+
+    <section id="taskList" class="sheet"></section>
+  </main>
+
+  <main id="view-projects" class="view hidden">
+    <section class="section-head">
+      <div>
+        <h2>Quản trị dự án</h2>
+        <p class="muted small" id="pmPulled">…</p>
+      </div>
+      <button id="pmRefresh" class="btn ghost"><svg><use href="#i-refresh"/></svg> Làm mới</button>
+    </section>
+    <section class="stats" id="pmKpis"></section>
+
+    <section class="block">
+      <h3>Task của tôi chưa xong</h3>
+      <div id="pmMine" class="sheet"></div>
+    </section>
+
+    <section class="block">
+      <div class="toolbar">
+        <div class="filters" id="pmFilters">
+          <button data-f="active" class="chip active">Đang chạy</button>
+          <button data-f="mine" class="chip">Tôi phụ trách</button>
+          <button data-f="late" class="chip">Cần chú ý</button>
+          <button data-f="all" class="chip">Tất cả</button>
+        </div>
+        <input id="pmSearch" type="search" placeholder="Tìm khách hàng…" aria-label="Tìm dự án">
+      </div>
+      <div id="pmList" class="sheet"></div>
+    </section>
+  </main>
+
+  <main id="view-dashboard" class="view hidden">
+    <section class="stats" id="kpis"></section>
+    <section class="grid2">
+      <div class="block">
+        <h3>14 ngày gần nhất</h3>
+        <div class="legend"><span class="sw created"></span>Tạo mới <span class="sw done"></span>Hoàn thành</div>
+        <div id="trend" class="trend"></div>
+      </div>
+      <div class="block">
+        <h3>Theo trạng thái</h3>
+        <div id="byStatus" class="bars"></div>
+        <h3 class="mt">Việc đang mở theo ưu tiên</h3>
+        <div id="byPriority" class="bars"></div>
+      </div>
+    </section>
+    <section class="grid2">
+      <div class="block">
+        <h3>Quá hạn và đến hạn hôm nay</h3>
+        <div id="dueList" class="mini-list"></div>
+      </div>
+      <div class="block">
+        <h3>Khách hàng nhiều việc mở nhất</h3>
+        <div id="topCustomers" class="bars"></div>
+        <div class="remind">
+          <span id="cronInfo"></span>
+          <button id="remindNow" class="btn ghost small">Thử nhắc ngay</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="pmDetail" class="wide">
+  <div class="dlg">
+    <header class="dlg-head">
+      <div class="dlg-title">
+        <p class="muted small" id="pmdSub"></p>
+        <h2 id="pmdTitle"></h2>
+      </div>
+      <a id="pmdLink" target="_blank" rel="noopener" class="btn ghost small">Mở trên easyhrm <svg><use href="#i-ext"/></svg></a>
+      <button class="icon-btn" id="pmdClose" aria-label="Đóng"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <div id="pmdBanner" class="notice hidden"></div>
+    <div id="pmdPhases" class="phases"></div>
+  </div>
+</dialog>
+
+<dialog id="detail">
+  <form method="dialog" id="detailForm" class="dlg">
+    <header class="dlg-head">
+      <input name="title" class="title-input" required maxlength="300" aria-label="Tên công việc">
+      <button value="cancel" class="icon-btn" aria-label="Đóng"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <div class="dlg-grid">
+      <label class="field">Trạng thái
+        <select name="status">
+          <option value="todo">Cần làm</option>
+          <option value="doing">Đang làm</option>
+          <option value="waiting">Chờ phản hồi</option>
+          <option value="done">Đã xong</option>
+        </select>
+      </label>
+      <label class="field">Ưu tiên
+        <select name="priority">
+          <option value="low">Thấp</option>
+          <option value="normal">Trung bình</option>
+          <option value="high">Cao</option>
+          <option value="urgent">Khẩn cấp</option>
+        </select>
+      </label>
+      <label class="field">Khách hàng <input name="customer" maxlength="200"></label>
+      <label class="field">Hạn xử lý <input name="due_date" type="date"></label>
+      <label class="field">Mã thẻ easyhrm <input name="remote_ref" maxlength="30" placeholder="Tự điền sau khi tạo"></label>
+      <label class="field">Dự án <input name="project_view" disabled></label>
+    </div>
+    <label class="field">Mô tả <textarea name="description" rows="4"></textarea></label>
+    <div class="sync-line" id="detailSync"></div>
+    <div class="log">
+      <h4>Nhật ký xử lý</h4>
+      <ol id="notes" class="notes"></ol>
+      <div class="note-add">
+        <textarea id="noteInput" rows="2" placeholder="Hôm nay đã làm gì với việc này?" aria-label="Ghi chú tiến độ"></textarea>
+        <button type="button" id="addNote" class="btn">Thêm</button>
+      </div>
+    </div>
+    <footer class="dlg-foot">
+      <button type="button" id="deleteTask" class="btn ghost danger">Xoá khỏi app</button>
+      <span class="spacer"></span>
+      <button value="cancel" class="btn ghost">Đóng</button>
+      <button value="save" class="btn primary" id="saveTask">Lưu thay đổi</button>
+    </footer>
+  </form>
+</dialog>
+</div>
+
+<script src="app.js"></script>
+<script src="pm.js"></script>
+</body>
+</html>

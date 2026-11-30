@@ -1,0 +1,410 @@
+const $ = s => document.querySelector(s);
+const STATUS = { todo: 'Cần làm', doing: 'Đang làm', waiting: 'Chờ phản hồi', done: 'Đã xong' };
+const PRIO = { urgent: 'Khẩn cấp', high: 'Cao', normal: 'Trung bình', low: 'Thấp' };
+const SYNC = { synced: 'Đã đồng bộ', pending: 'Chờ đồng bộ', syncing: 'Đang đồng bộ…', error: 'Lỗi đồng bộ' };
+const today = () => new Date().toLocaleDateString('en-CA');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = d => d ? d.split('-').reverse().join('/') : '';
+
+let filter = '';
+let search = '';
+let current = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith('/api/auth/login')) { showLogin(); throw new Error(data.error || 'Chưa đăng nhập'); }
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function showAlert(msg) {
+  const el = $('#alert');
+  el.textContent = msg;
+  el.classList.toggle('hidden', !msg);
+}
+
+// ---------- Danh sách ----------
+async function loadTasks() {
+  const params = new URLSearchParams();
+  if (filter && filter !== 'all') params.set('status', filter);
+  if (search) params.set('q', search);
+  let tasks = await api('/api/tasks?' + params);
+  if (!filter) tasks = tasks.filter(t => t.status !== 'done');
+  renderTasks(tasks);
+}
+
+function renderTasks(tasks) {
+  const box = $('#taskList');
+  if (!tasks.length) {
+    box.innerHTML = search
+      ? `<div class="empty"><b>Không tìm thấy “${esc(search)}”</b>Thử từ khoá khác hoặc chọn “Tất cả”.</div>`
+      : filter === '' ? '<div class="empty"><b>Không còn việc nào dang dở</b>Gõ vào ô phía trên để ghi lại việc tiếp theo.</div>'
+      : '<div class="empty">Không có công việc nào ở mục này.</div>';
+    return;
+  }
+  box.innerHTML = tasks.map(t => {
+    const overdue = t.due_date && t.due_date < today() && t.status !== 'done';
+    return `<div class="task ${t.status}" data-id="${t.id}">
+      <span class="prio ${t.priority}" title="Ưu tiên: ${PRIO[t.priority]}"></span>
+      <div>
+        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${esc(t.title)}</div>
+        <div class="meta">
+          ${t.customer ? `<span>${esc(t.customer)}</span>` : ''}
+          ${t.due_date ? `<span class="${overdue ? 'overdue' : ''}">Hạn ${fmtDate(t.due_date)}${overdue ? ' · quá hạn' : ''}</span>` : ''}
+          <span>Cập nhật ${esc(t.updated_at.slice(8, 10) + '/' + t.updated_at.slice(5, 7) + ' ' + t.updated_at.slice(11, 16))}</span>
+        </div>
+      </div>
+      <div class="right">
+        <span class="sdot ${t.sync_status}" title="${esc(SYNC[t.sync_status] + (t.sync_error ? ': ' + t.sync_error : ''))}"></span>
+        <select class="status-select ${t.status}" data-id="${t.id}">
+          ${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === t.status ? 'selected' : ''}>${v}</option>`).join('')}
+        </select>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+$('#taskList').addEventListener('click', e => {
+  if (e.target.closest('select')) return;
+  const row = e.target.closest('.task');
+  if (row) openDetail(Number(row.dataset.id));
+});
+$('#taskList').addEventListener('change', async e => {
+  if (!e.target.matches('.status-select')) return;
+  await api(`/api/tasks/${e.target.dataset.id}`, { method: 'PUT', body: { status: e.target.value } });
+  loadTasks();
+  updateGreeting();
+});
+
+// ---------- Chọn nơi tạo: Hỗ trợ | Quản trị dự án ----------
+const store = {
+  get: k => { try { return localStorage.getItem('hn.' + k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem('hn.' + k, v); } catch { /* bỏ qua */ } },
+};
+let dest = store.get('dest') === 'pm' ? 'pm' : 'helpdesk';
+
+function quickInfo(msg, isErr) {
+  const el = $('#quickInfo');
+  el.textContent = msg || '';
+  el.className = 'quick-info' + (isErr ? ' err' : '');
+}
+
+function setDest(d) {
+  dest = d;
+  store.set('dest', d);
+  document.querySelectorAll('#destSwitch .seg').forEach(b => {
+    const on = b.dataset.dest === d;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', on);
+  });
+  const f = $('#quickForm');
+  f.classList.toggle('pm-mode', d === 'pm');
+  f.title.placeholder = d === 'pm' ? 'Task nào cần thêm vào dự án?' : 'Bạn đang xử lý việc gì?';
+  quickInfo('');
+  if (d === 'pm') loadQuickProjects();
+}
+$('#destSwitch').addEventListener('click', e => {
+  const b = e.target.closest('.seg');
+  if (b) setDest(b.dataset.dest);
+});
+
+async function loadQuickProjects() {
+  const sel = $('#qProject');
+  const projects = (await api('/api/pm/projects'))
+    .filter(p => !p.paused && !/Hoàn thành|Đã hủy|Chưa khởi tạo/.test(p.status || ''))
+    .sort((a, b) => (b.mine - a.mine) || a.name.localeCompare(b.name, 'vi'));
+  if (!projects.length) {
+    sel.innerHTML = '<option value="">Chưa có dự án — mở tab Dự án và bấm Làm mới</option>';
+    $('#qPhase').innerHTML = ''; $('#qAssign').innerHTML = '';
+    return;
+  }
+  const keep = sel.value || store.get('pmProject');
+  sel.innerHTML = projects.map(p => `<option value="${p.customer_id}">${esc(p.name)}${p.mine ? ' · tôi phụ trách' : ''}</option>`).join('');
+  if (projects.some(p => String(p.customer_id) === keep)) sel.value = keep;
+  loadQuickPhases();
+}
+
+async function loadQuickPhases() {
+  const cid = $('#qProject').value;
+  if (!cid) return;
+  store.set('pmProject', cid);
+  const d = await api(`/api/pm/projects/${cid}`);
+  const open = d.phases.filter(p => p.activated && !p.badges.some(b => /Hoàn thành/.test(b)));
+  const def = (open[0] || d.phases.find(p => p.activated) || d.phases[0])?.name;
+  $('#qPhase').innerHTML = d.phases.length
+    ? d.phases.map(p => `<option ${p.name === def ? 'selected' : ''}>${esc(p.name)}</option>`).join('')
+    : '<option value="">(dự án chưa có giai đoạn)</option>';
+  const others = d.assignees.filter(n => n !== d.me);
+  $('#qAssign').innerHTML =
+    (d.me ? `<option value="${esc(d.me)}">Tôi (${esc(d.me)})</option>` : '') +
+    '<option value="">Việc cá nhân / chưa gán</option>' +
+    others.map(n => `<option>${esc(n)}</option>`).join('');
+}
+$('#qProject').addEventListener('change', loadQuickPhases);
+
+async function submitPmQuick(f) {
+  const title = f.title.value.trim();
+  const cid = $('#qProject').value;
+  const phase = $('#qPhase').value;
+  if (!title) return quickInfo('Nhập tên task', true);
+  if (!cid || !phase) return quickInfo('Chọn dự án và giai đoạn', true);
+  try {
+    await api(`/api/pm/projects/${cid}/tasks`, { method: 'POST', body: { title, phase, assign_to: $('#qAssign').value, status: $('#qStatus').value } });
+    const pname = $('#qProject').selectedOptions[0].textContent.replace(/ · tôi phụ trách$/, '');
+    f.title.value = '';
+    f.title.focus();
+    quickInfo(`Đã gửi “${title}” vào ${pname} › ${phase}. Xem tiến trình ở tab Dự án.`);
+  } catch (err) { quickInfo(err.message, true); }
+}
+
+$('#quickForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (dest === 'pm') return submitPmQuick(e.target);
+  const body = Object.fromEntries(new FormData(e.target));
+  body.status = 'doing';
+  if (!body.title.trim() && !body.remote_ref.trim()) return quickInfo('Nhập tên công việc (hoặc mã thẻ có sẵn ở mục “Thêm mô tả”)', true);
+  if (body.remote_ref.trim()) delete body.project;
+  const btn = $('#quickSave');
+  btn.disabled = true;
+  try {
+    await api('/api/tasks', { method: 'POST', body });
+    const project = e.target.project.value;
+    e.target.reset();
+    e.target.project.value = project;
+    quickInfo('Đã lưu. App sẽ tự đẩy lên easyhrm.');
+    e.target.title.focus();
+    loadTasks();
+    updateGreeting();
+  } catch (err) { quickInfo(err.message, true); }
+  finally { btn.disabled = false; }
+});
+
+async function loadProjects() {
+  const sel = $('#projectSelect');
+  const { projects, defaultProject } = await api('/api/projects');
+  if (!projects.length) {
+    sel.innerHTML = '<option value="">Đang lấy danh sách dự án từ easyhrm…</option>';
+    setTimeout(loadProjects, 5000);
+    return;
+  }
+  const keep = sel.value || defaultProject;
+  sel.innerHTML = projects.map(p => `<option>${esc(p)}</option>`).join('');
+  sel.value = projects.includes(keep) ? keep : projects[0];
+}
+
+$('#filters').addEventListener('click', e => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  document.querySelectorAll('#filters .chip').forEach(c => c.classList.toggle('active', c === b));
+  filter = b.dataset.status;
+  loadTasks();
+});
+let searchTimer;
+$('#search').addEventListener('input', e => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { search = e.target.value.trim(); loadTasks(); }, 250);
+});
+
+// ---------- Chi tiết ----------
+const dlg = $('#detail');
+const form = $('#detailForm');
+
+async function openDetail(id) {
+  current = await api(`/api/tasks/${id}`);
+  for (const k of ['title', 'status', 'priority', 'customer', 'due_date', 'description', 'remote_ref']) form[k].value = current[k] ?? '';
+  form.project_view.value = current.project || (current.remote_ref ? '(thẻ có sẵn)' : '');
+  renderDetailExtras();
+  dlg.showModal();
+}
+
+function renderDetailExtras() {
+  const s = $('#detailSync');
+  s.className = 'sync-line' + (current.sync_status === 'error' ? ' err' : '');
+  s.textContent = `${SYNC[current.sync_status]}${current.synced_at ? ' · lần cuối ' + current.synced_at : ''}${current.sync_error ? ' — ' + current.sync_error : ''}`;
+  $('#notes').innerHTML = current.notes.length
+    ? current.notes.map(n => `<li><small>${esc(n.created_at.slice(5, 16))}</small>${esc(n.content)}</li>`).join('')
+    : '<li class="none">Chưa có ghi chú nào.</li>';
+}
+
+form.addEventListener('submit', async e => {
+  if (e.submitter?.value !== 'save') return;
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(form));
+  delete body.project_view;
+  try {
+    await api(`/api/tasks/${current.id}`, { method: 'PUT', body });
+    dlg.close();
+    refresh();
+  } catch (err) { showAlert(err.message); }
+});
+
+$('#addNote').addEventListener('click', async () => {
+  const content = $('#noteInput').value.trim();
+  if (!content) return;
+  current = await api(`/api/tasks/${current.id}/notes`, { method: 'POST', body: { content } });
+  $('#noteInput').value = '';
+  renderDetailExtras();
+  loadTasks();
+});
+
+$('#deleteTask').addEventListener('click', async () => {
+  if (!confirm(`Xoá "${current.title}"? (Chỉ xoá ở máy này, không xoá thẻ trên helpdesk)`)) return;
+  await api(`/api/tasks/${current.id}`, { method: 'DELETE' });
+  dlg.close();
+  refresh();
+});
+
+// ---------- Dashboard ----------
+function bars(el, rows) {
+  const max = Math.max(1, ...rows.map(r => r.n));
+  el.innerHTML = rows.length
+    ? rows.map(r => `<div class="row"><span>${esc(r.label)}</span><div class="track"><div class="fill" style="width:${(r.n / max) * 100}%;${r.color ? `background:${r.color}` : ''}"></div></div><span class="v">${r.n}</span></div>`).join('')
+    : '<div class="empty" style="padding:12px">Chưa có dữ liệu</div>';
+}
+
+async function loadDashboard() {
+  const [s, st, open] = await Promise.all([api('/api/stats'), api('/api/status'), api('/api/tasks')]);
+  const kpi = (n, l, cls = '') => `<div class="stat ${cls}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  $('#kpis').innerHTML =
+    kpi(s.open, 'Việc đang mở') +
+    kpi(s.byStatus.doing, 'Đang làm') +
+    kpi(s.overdue, 'Quá hạn', s.overdue ? 'bad' : '') +
+    kpi(s.dueToday, 'Hạn hôm nay', s.dueToday ? 'warn' : '') +
+    kpi(s.syncErrors, 'Lỗi đồng bộ', s.syncErrors ? 'bad' : '');
+
+  const max = Math.max(1, ...s.days.map(d => Math.max(d.created, d.done)));
+  $('#trend').parentElement.classList.add('trend-wrap');
+  $('#trend').innerHTML = s.days.map(d => `<div class="day" title="${fmtDate(d.date)}: tạo ${d.created}, xong ${d.done}">
+      <i class="c" style="height:${(d.created / max) * 100}%"></i><i class="d" style="height:${(d.done / max) * 100}%"></i>
+      <span>${d.date.slice(8)}</span></div>`).join('');
+
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v);
+  bars($('#byStatus'), Object.entries(STATUS).map(([k, v]) => ({ label: v, n: s.byStatus[k], color: css('--' + k) })));
+  bars($('#byPriority'), Object.entries(PRIO).map(([k, v]) => ({ label: v, n: s.byPriority[k] })));
+  bars($('#topCustomers'), s.topCustomers.map(c => ({ label: c.customer, n: c.n })));
+
+  const due = open.filter(t => t.status !== 'done' && t.due_date && t.due_date <= today());
+  $('#dueList').innerHTML = due.length
+    ? due.map(t => `<div class="it" data-id="${t.id}"><span>${esc(t.title)}</span><span class="d">${t.due_date < today() ? 'Quá hạn ' : 'Hôm nay '}${fmtDate(t.due_date)}</span></div>`).join('')
+    : '<div class="empty small-empty">Không có việc nào quá hạn. Tốt lắm!</div>';
+  $('#cronInfo').textContent = `Lịch nhắc: ${describeCron(st.reminderCron)}`;
+}
+$('#dueList').addEventListener('click', e => {
+  const it = e.target.closest('.it');
+  if (it) openDetail(Number(it.dataset.id));
+});
+$('#remindNow').addEventListener('click', async () => {
+  const r = await api('/api/remind-now', { method: 'POST' });
+  if (!r.sent) alert('Không còn việc chưa xong nên không có gì để nhắc.');
+});
+
+// ---------- Chung ----------
+let view = 'tasks';
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  view = t.dataset.view;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('hidden', v.id !== 'view-' + view));
+  refresh();
+}));
+
+function refresh() {
+  updateGreeting();
+  if (view === 'projects') return window.loadPm?.();
+  return view === 'tasks' ? loadTasks() : loadDashboard();
+}
+
+async function pollStatus() {
+  try {
+    const st = await api('/api/status');
+    const b = $('#syncBadge');
+    b.querySelector('span').textContent = st.running ? 'Đang đồng bộ…'
+      : st.lastError ? 'Lỗi đồng bộ'
+      : st.lastRun ? `Đã đồng bộ ${new Date(st.lastRun).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : 'Sẵn sàng';
+    b.className = 'sync' + (st.running ? ' busy' : st.lastError ? ' err' : '');
+    b.title = st.lastError || 'Trạng thái đồng bộ lên hotro.easyhrm.vn';
+    if (st.running !== pollStatus.wasRunning && !dlg.open) refresh();
+    pollStatus.wasRunning = st.running;
+  } catch { /* server tắt hoặc chưa đăng nhập */ }
+}
+
+// ---------- Đăng nhập ----------
+let pollTimer;
+function showLogin() {
+  clearInterval(pollTimer);
+  if (dlg.open) dlg.close();
+  $('#app').classList.add('hidden');
+  $('#loginScreen').classList.remove('hidden');
+  $('#loginForm').password.value = '';
+  $('#loginForm').username.focus();
+}
+
+// ---------- Lời chào + tóm tắt trong ngày ----------
+function describeCron(expr) {
+  const [m, h, , , dow] = String(expr || '').split(' ');
+  if (!/^\d+$/.test(m) || !/^[\d,]+$/.test(h || '')) return expr;
+  const times = h.split(',').map(x => `${x}:${m.padStart(2, '0')}`).join(' và ');
+  return `${times}${dow === '1-5' ? ', thứ 2 – thứ 6' : dow === '*' ? ' mỗi ngày' : ''}`;
+}
+
+async function updateGreeting() {
+  const hr = new Date().getHours();
+  const part = hr < 11 ? 'buổi sáng' : hr < 13 ? 'buổi trưa' : hr < 18 ? 'buổi chiều' : 'buổi tối';
+  const [s, pm] = await Promise.all([api('/api/stats').catch(() => null), api('/api/pm/summary').catch(() => null)]);
+  const name = (pm?.me || $('#whoami').textContent).trim().split(/\s+/).pop();
+  $('#greetTitle').textContent = `Chào ${part}, ${name}`;
+  $('#avatar').textContent = name.slice(0, 1).toUpperCase();
+  const date = new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric' });
+  const bits = [];
+  if (s) bits.push(s.open ? `<b>${s.open}</b> việc hỗ trợ đang mở` : 'không còn việc hỗ trợ dang dở');
+  if (pm?.myOpen) bits.push(`<b>${pm.myOpen}</b> task dự án của bạn`);
+  const hot = [];
+  if (s?.overdue) hot.push(`${s.overdue} việc quá hạn`);
+  if (s?.dueToday) hot.push(`${s.dueToday} việc đến hạn hôm nay`);
+  if (pm?.blocked) hot.push(`${pm.blocked} task vướng mắc`);
+  $('#greetLine').innerHTML = `${date.charAt(0).toUpperCase() + date.slice(1)} · Bạn có ${bits.join(' và ')}.`
+    + (hot.length ? ` <span class="hot">Cần chú ý: ${hot.join(', ')}.</span>` : '');
+}
+
+function showApp(me) {
+  $('#whoami').textContent = me.username;
+  updateGreeting();
+  $('#loginScreen').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  showAlert('');
+  refresh();
+  loadProjects();
+  setDest(dest);
+  pollStatus();
+  clearInterval(pollTimer);
+  pollTimer = setInterval(pollStatus, 4000);
+}
+
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  const err = $('#loginError');
+  const btn = $('#loginBtn');
+  err.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = 'Đang kiểm tra với easyhrm…';
+  try {
+    const me = await api('/api/auth/login', { method: 'POST', body: { username: f.username.value.trim(), password: f.password.value, remember: f.remember.checked } });
+    f.password.value = '';
+    showApp(me);
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Đăng nhập';
+  }
+});
+
+$('#logoutBtn').addEventListener('click', async () => {
+  await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  showLogin();
+});
+
+api('/api/auth/me').then(showApp).catch(() => {});

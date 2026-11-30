@@ -1,0 +1,31 @@
+# Helpdesk Notes
+
+Web app ghi chú công việc đang xử lý, tự đồng bộ lên https://hotro.easyhrm.vn/helpdesk-kanban, nhắc việc hằng ngày bằng thông báo Windows, kèm dashboard theo dõi.
+
+## Cài đặt
+```powershell
+npm run setup        # cài thư viện + Chromium cho Playwright
+npm start            # http://localhost:5080
+```
+Mở web, đăng nhập bằng tài khoản hotro.easyhrm.vn của bạn. Mỗi người dùng tài khoản riêng, và công việc, dashboard, phiên đồng bộ của từng người được tách riêng.
+
+Cấu hình tuỳ chọn: copy `.env.example` thành `.env`.
+Tự chạy khi mở máy: `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1`
+
+## Cách hoạt động
+- **Đăng nhập:** app gửi tài khoản/mật khẩu tới `POST /api/auth/login` của easyhrm để kiểm tra. Đúng thì lưu cookie easyhrm của người đó vào `data/sessions/<id>.json` và tạo phiên app (cookie `HttpOnly; SameSite=Strict`, 30 ngày). Sai quá 10 lần trong 5 phút thì bị chặn tạm thời.
+- **Ghi nhớ mật khẩu:** nếu chọn, mật khẩu được mã hoá AES-256-GCM (khoá ở `data/secret.key`) để tự đăng nhập lại khi phiên easyhrm hết hạn. Nếu không chọn, khi phiên easyhrm hết hạn phải đăng nhập lại trên app, và đăng xuất sẽ xoá luôn phiên easyhrm.
+- **Đồng bộ:** khi tạo hoặc sửa việc, Playwright (Chromium headless) mở kanban bằng phiên của chính người đó (`src/easyhrm.js` → `pushTask`):
+  - **Không có mã thẻ** → tạo thẻ mới qua "+ Thêm yêu cầu" (tiêu đề, dự án, cấp độ, mô tả + khách hàng/hạn). Người phụ trách để mặc định là chính người dùng. App tự điền mã thẻ (vd. DACT-1648) sau khi tạo. Cờ "đã tạo" được đặt ngay khi bấm Lưu, nên lần thử lại không tạo trùng.
+  - **Có mã thẻ** (thẻ có sẵn) → lần đầu gắn: lấy tiêu đề và cấp độ từ easyhrm về. Những lần sau: chỉ đẩy **trạng thái** và **cấp độ**, không sửa tiêu đề/mô tả của thẻ.
+  - Trạng thái: Cần làm → Yêu cầu mới · Đang làm / Chờ phản hồi → Đã tiếp nhận · Đã xong → Hoàn thành (thẻ đã "Đã đóng" thì giữ nguyên).
+  - Cấp độ: Thấp / Trung bình / Cao / Khẩn cấp.
+  - Ghi chú tiến độ chỉ lưu trong app, không đẩy lên easyhrm.
+- **Nhắc việc:** theo cron `REMINDER_CRON` và khi app khởi động, chỉ khi còn việc chưa xong. Thông báo hiện trên máy chạy app.
+- **Dữ liệu:** `data/` (SQLite, phiên, khoá). Không commit thư mục này.
+
+## Xác định các bước tạo thẻ trên kanban
+```powershell
+npm run inspect -- <username>              # chụp trang kanban bằng phiên của người đó → inspect-output/
+npm run inspect -- <username> "Thêm"       # bấm nút có chữ "Thêm" rồi chụp tiếp form
+```
