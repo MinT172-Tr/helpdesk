@@ -62,7 +62,8 @@ addColumn('users', 'pm_error', 'TEXT');
 addColumn('users', 'hd_pulled_at', 'TEXT');                     // lần cuối đọc ngược kanban hỗ trợ
 addColumn('users', 'hd_error', 'TEXT');
 addColumn('tasks', 'origin', "TEXT NOT NULL DEFAULT 'app'");    // app | easyhrm (thêm tự động từ kanban)
-addColumn('users', 'local_seen_at', 'TEXT');                    // lần cuối dùng app trực tiếp trên máy chạy server
+addColumn('users', 'local_seen_at', 'TEXT');
+addColumn('tasks', 'status_changed_at', 'TEXT');                // lần đổi trạng thái gần nhất (NULL = chưa đổi từ lúc tạo)                    // lần cuối dùng app trực tiếp trên máy chạy server
 db.exec(`CREATE TABLE IF NOT EXISTS late_reasons (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -150,7 +151,8 @@ export const deleteSession = tokenHash => db.prepare('DELETE FROM app_sessions W
 export function listTasks(userId, { status, q } = {}) {
   let sql = `SELECT tasks.*, (SELECT COUNT(*) FROM task_files f WHERE f.task_id = tasks.id) AS file_count,
     (status != 'done' AND COALESCE(due_date, substr(created_at, 1, 10)) < date('now','localtime')) AS is_late,
-    EXISTS (SELECT 1 FROM late_reasons r WHERE r.task_id = tasks.id AND r.day = date('now','localtime')) AS late_reason_today
+    EXISTS (SELECT 1 FROM late_reasons r WHERE r.task_id = tasks.id AND r.day = date('now','localtime')) AS late_reason_today,
+    CAST((julianday('now','localtime') - julianday(COALESCE(status_changed_at, created_at))) * 1440 AS INTEGER) AS status_minutes
     FROM tasks WHERE user_id = ?`;
   const args = [userId];
   if (status && STATUSES.includes(status)) { sql += ' AND status = ?'; args.push(status); }
@@ -211,7 +213,7 @@ export function updateTask(userId, id, input) {
       .run(...cols.map(c => t[c]), id);
   }
   if (t.status && t.status !== before.status) {
-    db.prepare(`UPDATE tasks SET done_at = ${t.status === 'done' ? "datetime('now','localtime')" : 'NULL'} WHERE id = ?`).run(id);
+    db.prepare(`UPDATE tasks SET done_at = ${t.status === 'done' ? "datetime('now','localtime')" : 'NULL'}, status_changed_at = datetime('now','localtime') WHERE id = ?`).run(id);
   }
   return getTask(userId, id);
 }
@@ -305,7 +307,7 @@ export function applyRemoteCards(userId, cards, me) {
         const f = {};
         let status = STATUS_FROM_REMOTE[c.column];
         if (status === 'doing' && t.status === 'waiting') status = 'waiting'; // "Chờ phản hồi" cũng là "Đã tiếp nhận" trên easyhrm
-        if (status && status !== t.status) { f.status = status; f.done_at = status === 'done' ? now : null; }
+        if (status && status !== t.status) { f.status = status; f.done_at = status === 'done' ? now : null; f.status_changed_at = now; }
         const prio = PRIORITY_FROM_REMOTE[c.priority];
         if (prio && prio !== t.priority) f.priority = prio;
         if (c.title && c.title !== String(t.remote_title || '').replace(/\s+/g, ' ').trim()) {

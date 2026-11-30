@@ -19,6 +19,14 @@ async function api(path, opts = {}) {
   return data;
 }
 
+// Ticket đứng yên 1 trạng thái ≥ 1 giờ (Yêu cầu mới / Đang xử lý) → nhắc chuyển trạng thái
+function staleBadge(t) {
+  const m = t.status_minutes;
+  if (!['todo', 'doing'].includes(t.status) || !(m >= 60)) return '';
+  const h = Math.floor(m / 60);
+  return `<span class="pill-late ${m >= 120 ? 'need' : 'ok'}" title="Chưa chuyển trạng thái từ ${h} giờ ${m % 60} phút trước">${h} giờ chưa chuyển trạng thái</span>`;
+}
+
 function showAlert(msg) {
   const el = $('#alert');
   el.textContent = msg;
@@ -49,7 +57,7 @@ function renderTasks(tasks) {
     return `<div class="task ${t.status}" data-id="${t.id}">
       <span class="prio ${t.priority}" title="Ưu tiên: ${PRIO[t.priority]}"></span>
       <div>
-        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${t.customer && !t.title.toLowerCase().startsWith(t.customer.toLowerCase()) ? `<span class="cust">${esc(t.customer)}</span> – ` : ''}${esc(t.title)}${t.origin === 'easyhrm' ? '<span class="from-ehrm" title="Thẻ được giao cho bạn trên easyhrm, app tự thêm vào">từ easyhrm</span>' : ''}${t.is_late ? (t.late_reason_today ? '<span class="pill-late ok" title="Quá hạn trong ngày — đã ghi lý do hôm nay">Tồn đọng · đã có lý do</span>' : '<span class="pill-late need" title="Việc phải xong trong ngày — mở để ghi lý do">Cần bổ sung lý do</span>') : ''}</div>
+        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${t.customer && !t.title.toLowerCase().startsWith(t.customer.toLowerCase()) ? `<span class="cust">${esc(t.customer)}</span> – ` : ''}${esc(t.title)}${t.origin === 'easyhrm' ? '<span class="from-ehrm" title="Thẻ được giao cho bạn trên easyhrm, app tự thêm vào">từ easyhrm</span>' : ''}${t.is_late ? (t.late_reason_today ? '<span class="pill-late ok" title="Quá hạn trong ngày — đã ghi lý do hôm nay">Tồn đọng · đã có lý do</span>' : '<span class="pill-late need" title="Việc phải xong trong ngày — mở để ghi lý do">Cần bổ sung lý do</span>') : staleBadge(t)}</div>
         <div class="meta">
           ${t.due_date ? `<span class="${overdue ? 'overdue' : ''}">Hạn ${fmtDate(t.due_date)}${overdue ? ' · quá hạn' : ''}</span>` : ''}
           ${t.file_count ? `<span>${t.file_count} ảnh</span>` : ''}
@@ -454,7 +462,10 @@ async function loadDashboard() {
   $('#cronInfo').textContent = `Lịch nhắc: ${describeCron(st.reminderCron)}`;
   $('#accessInfo').innerHTML = st.publicUrl
     ? `<code>${esc(st.publicUrl)}</code><button class="btn small" id="copyUrl">Sao chép</button>
-       <span class="muted">Mở link này trên điện thoại hoặc máy khác rồi đăng nhập bằng tài khoản easyhrm. Link đổi mỗi khi khởi động lại tunnel; máy chạy app phải luôn bật.</span>`
+       <span class="muted">${{
+         serve: 'Link cố định qua Tailscale — thiết bị khác cần cài Tailscale và đăng nhập cùng tailnet.',
+         funnel: 'Link cố định qua Tailscale Funnel — mở được từ mọi nơi, đăng nhập bằng tài khoản easyhrm.',
+       }[st.publicKind] || 'Mở link này trên điện thoại hoặc máy khác rồi đăng nhập bằng tài khoản easyhrm. Link đổi mỗi khi khởi động lại tunnel.'} Máy chạy app phải luôn bật.</span>`
     : `<span>Chưa mở link public.</span><span class="muted">Trên máy chạy app, chạy <code>npm run public</code> để có link HTTPS dùng từ thiết bị khác.</span>`;
   $('#copyUrl')?.addEventListener('click', async e => {
     await navigator.clipboard?.writeText(st.publicUrl).catch(() => {});

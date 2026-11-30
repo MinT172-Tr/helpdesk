@@ -4,6 +4,11 @@ import { db, getUser, lateTasks } from './db.js';
 
 export const WARN_DAYS = 5;      // nhắc nhở
 export const CRITICAL_DAYS = 3;  // cảnh báo quan trọng
+// Ticket hỗ trợ đứng yên 1 trạng thái quá lâu (Yêu cầu mới / Đang xử lý; "Chờ phản hồi" đang chờ khách nên không tính)
+export const STALE_WARN_MIN = Number(process.env.STALE_WARN_MIN) || 60;   // 1 giờ → nhắc nhở
+export const STALE_CRIT_MIN = Number(process.env.STALE_CRIT_MIN) || 120;  // 2 giờ → quan trọng
+const STATUS_LABEL = { todo: 'Yêu cầu mới', doing: 'Đang xử lý' };
+const fmtDur = m => (m >= 60 ? `${Math.floor(m / 60)} giờ${m % 60 ? ` ${m % 60} phút` : ''}` : `${m} phút`);
 
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const daysUntil = iso => Math.round((new Date(iso + 'T00:00') - new Date(todayIso() + 'T00:00')) / 86400000);
@@ -30,6 +35,15 @@ export function buildAlerts(userId) {
     const ref = t.remote_ref ? ` · ${t.remote_ref}` : '';
     const target = { view: 'tasks', id: t.id };
     const l = late.get(t.id);
+    // Chưa chuyển trạng thái sau 1–2 giờ (mỗi mốc thông báo 1 lần; đổi trạng thái thì đếm lại từ đầu)
+    const since = t.status_changed_at || t.created_at;
+    const mins = Math.floor((Date.now() - new Date(String(since).replace(' ', 'T'))) / 60000);
+    const stale = !l && STATUS_LABEL[t.status] && mins >= STALE_WARN_MIN;
+    if (stale) {
+      const crit = mins >= STALE_CRIT_MIN;
+      items.push({ key: `hd-stale-${t.id}-${since}-${crit ? 'crit' : 'warn'}`, level: crit ? 'critical' : 'warning', kind: 'helpdesk', title: name, stale: true,
+        detail: `${fmtDur(mins)} chưa chuyển trạng thái (đang "${STATUS_LABEL[t.status]}")${ref}`, target, sort: -mins / 1000 });
+    }
     if (l && !l.hasReason) {
       // Qua ngày mà chưa xong → phải bổ sung lý do (mỗi ngày tồn đọng 1 lần)
       items.push({ key: `hd-late-${t.id}-${today}`, level: 'critical', kind: 'helpdesk', title: name, needReason: true,
@@ -41,6 +55,8 @@ export function buildAlerts(userId) {
       const dl = deadlineLevel(daysUntil(t.due_date));
       if (dl) items.push({ key: `hd-due-${t.id}-${t.due_date}`, level: dl.level, kind: 'helpdesk', title: name,
         detail: `${dl.label} (hạn ${fmt(t.due_date)})${ref}`, target, sort: daysUntil(t.due_date) });
+    } else if (stale) {
+      // đã có cảnh báo "chưa chuyển trạng thái" ở trên, không nhắc trùng
     } else if (t.status === 'todo') {
       items.push({ key: `hd-todo-${t.id}-${today}`, level: 'warning', kind: 'helpdesk', title: name,
         detail: `Chưa xử lý — cần xong trong hôm nay${ref}`, target, sort: 50 });

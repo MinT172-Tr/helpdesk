@@ -43,7 +43,36 @@ export function notify(port, userId) {
   return 1;
 }
 
+/**
+ * Kiểm tra mỗi phút: ticket hỗ trợ vừa chạm mốc 1 giờ / 2 giờ chưa chuyển trạng thái → thông báo Windows ngay
+ * (chỉ tài khoản đang dùng app trên máy chạy server; máy khác nhận qua chuông/thông báo trình duyệt).
+ */
+const staleSent = new Set();
+let staleDay = '';
+export function notifyStale(port) {
+  const u = desktopUser();
+  if (!u) return 0;
+  const day = new Date().toLocaleDateString('en-CA');
+  if (day !== staleDay) { staleSent.clear(); staleDay = day; }
+  const fresh = buildAlerts(u.id).items.filter(i => i.stale && !staleSent.has(`${u.id}:${i.key}`));
+  if (!fresh.length) return 0;
+  fresh.forEach(i => staleSent.add(`${u.id}:${i.key}`));
+  const crit = fresh.some(i => i.level === 'critical');
+  notifier.notify({
+    title: fresh.length === 1
+      ? `${crit ? '‼ ' : ''}Ticket chưa chuyển trạng thái: ${fresh[0].title}`
+      : `${fresh.length} ticket chưa chuyển trạng thái`,
+    message: fresh.length === 1 ? fresh[0].detail : fresh.slice(0, 4).map(i => `• ${i.title} — ${i.detail.split(' (')[0]}`).join('\n'),
+    appID: 'Helpdesk Notes',
+    open: `http://localhost:${port}`,
+    sound: true,
+    wait: false,
+  });
+  return fresh.length;
+}
+
 export function startReminder(port) {
+  cron.schedule('* * * * *', () => { try { notifyStale(port); } catch (e) { console.error('[stale]', e.message); } });
   const expr = process.env.REMINDER_CRON || DEFAULT_REMINDER_CRON;
   if (!cron.validate(expr)) {
     console.warn(`[reminder] REMINDER_CRON không hợp lệ: ${expr}`);

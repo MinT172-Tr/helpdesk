@@ -12,7 +12,17 @@ Mở web, đăng nhập bằng tài khoản hotro.easyhrm.vn của bạn. Mỗi 
 Cấu hình tuỳ chọn: copy `.env.example` thành `.env`.
 Tự chạy khi mở máy: `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1` (thêm `-Public` để mở luôn link public).
 
-## Dùng từ thiết bị khác (link public)
+## Dùng từ thiết bị khác
+### Tailscale (khuyên dùng — link cố định)
+```powershell
+npm run tailscale              # Serve: chỉ thiết bị trong tailnet → https://<tên-máy>.<tailnet>.ts.net
+npm run tailscale -- -Funnel   # mở công khai ra internet
+npm run tailscale -- -Off      # tắt
+```
+- Cần cài Tailscale và đăng nhập. Lần đầu, tailnet phải bật Serve/Funnel (script in ra link để bấm Enable).
+- Cấu hình nằm trong dịch vụ Tailscale, khởi động lại máy vẫn giữ. Link hiện trong app → Thống kê.
+
+### Cloudflare Quick Tunnel (link tạm)
 ```powershell
 npm run public       # tải cloudflared (lần đầu) và in ra link https://xxxx.trycloudflare.com
 ```

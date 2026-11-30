@@ -127,7 +127,10 @@ app.post('/api/auth/logout', (req, res) => {
 function isLocalRequest(req) {
   const ip = req.socket.remoteAddress || '';
   const direct = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip);
-  return direct && !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'];
+  const h = req.headers;
+  // cloudflared (cf-connecting-ip) và tailscale serve/funnel (x-forwarded-*, tailscale-*) đều nối tới từ 127.0.0.1
+  return direct && !h['x-forwarded-for'] && !h['x-forwarded-proto'] && !h['cf-connecting-ip']
+    && !h['tailscale-user-login'] && !h['tailscale-funnel-request'];
 }
 
 // Mọi /api phía dưới cần đăng nhập
@@ -219,7 +222,7 @@ app.get('/api/status', (req, res) => res.json({
   lastRun: syncState.lastRun,
   lastError: syncState.errors[uid(req)] || null,
   reminderCron: process.env.REMINDER_CRON || DEFAULT_REMINDER_CRON,
-  publicUrl: publicUrl(),
+  ...publicLink(),
   pull: {
     at: req.user.hd_pulled_at || null,
     error: db.getUser(uid(req))?.hd_error || null,
@@ -228,12 +231,20 @@ app.get('/api/status', (req, res) => res.json({
   },
 }));
 
-// Link public hiện tại do scripts/public-tunnel.ps1 ghi ra (đổi mỗi lần mở tunnel)
-function publicUrl() {
+// Link truy cập từ thiết bị khác: ưu tiên Tailscale (cố định, scripts/tailscale.ps1),
+// sau đó Cloudflare quick tunnel (đổi mỗi lần mở, scripts/public-tunnel.ps1)
+function readData(name) {
+  try { return readFileSync(join(db.dataDir, name), 'utf8').replace(/^﻿/, '').trim(); } catch { return ''; }
+}
+function publicLink() {
   try {
-    const u = readFileSync(join(db.dataDir, 'public-url.txt'), 'utf8').replace(/^﻿/, '').trim();
-    return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) ? u : null;
-  } catch { return null; }
+    const t = JSON.parse(readData('tailscale-url.json') || 'null');
+    if (t && /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(t.url) && ['serve', 'funnel'].includes(t.mode)) {
+      return { publicUrl: t.url, publicKind: t.mode };
+    }
+  } catch { /* file hỏng → bỏ qua */ }
+  const u = readData('public-url.txt');
+  return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) ? { publicUrl: u, publicKind: 'cloudflare' } : { publicUrl: null, publicKind: null };
 }
 app.get('/api/stats', wrap((req, res) => res.json(db.stats(uid(req)))));
 // Thử nhắc: trên máy chạy server → thông báo Windows; thiết bị khác → giao diện tự hiện thông báo trình duyệt

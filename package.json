@@ -11,7 +11,8 @@
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "inspect": "node --disable-warning=ExperimentalWarning scripts/inspect.js",
     "setup": "npm install && npx playwright install chromium",
-    "public": "powershell -ExecutionPolicy Bypass -File scripts/public-tunnel.ps1"
+    "public": "powershell -ExecutionPolicy Bypass -File scripts/public-tunnel.ps1",
+    "tailscale": "powershell -ExecutionPolicy Bypass -File scripts/tailscale.ps1"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
