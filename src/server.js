@@ -51,17 +51,28 @@ app.use((req, res, next) => {
 const smallJson = express.json({ limit: '200kb' });
 const bigJson = express.json({ limit: '45mb' });
 // (chỉ khi đã đăng nhập — người lạ không gửi được body lớn)
+let bigInFlight = 0; // tối đa 2 lượt tải ảnh lớn cùng lúc (tránh cạn RAM)
 app.use((req, res, next) => {
   const big = req.method === 'POST' && /^\/api\/tasks(\/\d+\/files)?$/.test(req.path);
   const token = big && readCookie(req, COOKIE);
-  return (token && db.sessionUser(hashToken(token)) ? bigJson : smallJson)(req, res, next);
+  if (!(token && db.sessionUser(hashToken(token)))) return smallJson(req, res, next);
+  if (bigInFlight >= 2) return res.status(429).json({ error: 'Đang tải ảnh khác, thử lại sau vài giây' });
+  bigInFlight++;
+  let done = false;
+  const release = () => { if (!done) { done = true; bigInFlight--; } };
+  res.on('finish', release); res.on('close', release);
+  return bigJson(req, res, next);
 });
 app.use(express.static(join(dirname(fileURLToPath(import.meta.url)), '..', 'public'), {
   setHeaders: (res, path) => { if (/sw\.js$|\.html$/.test(path)) res.setHeader('Cache-Control', 'no-cache'); },
 }));
 
+// Lỗi kiểm tra dữ liệu (Error tự ném, không có code) → báo cho người dùng; lỗi hệ thống (SQLite, file…) → thông báo chung
 const wrap = fn => async (req, res) => {
-  try { await fn(req, res); } catch (e) { res.status(400).json({ error: e.message }); }
+  try { await fn(req, res); } catch (e) {
+    if (e.code) { console.error('[api]', req.method, req.path, e.message); return res.status(500).json({ error: 'Lỗi máy chủ' }); }
+    res.status(400).json({ error: e.message });
+  }
 };
 
 function readCookie(req, name) {
@@ -74,31 +85,64 @@ function setSessionCookie(req, res, token, maxAgeSec) {
 }
 
 // ---------- Auth ----------
-const attempts = new Map(); // ip → [timestamps] — chống dò mật khẩu
-function tooManyAttempts(ip) {
-  const now = Date.now();
-  const list = (attempts.get(ip) || []).filter(t => now - t < 5 * 60_000);
-  attempts.set(ip, list);
-  return list.length >= 10;
+// Chống dò mật khẩu (app mở ra internet qua Tailscale Funnel):
+// - ghi nhận lượt thử TRƯỚC khi hỏi easyhrm → gửi hàng loạt song song cũng bị đếm; đăng nhập đúng thì xoá lượt đó
+// - giới hạn theo IP (IPv6 gộp theo /64) và theo tài khoản; tối đa vài lượt kiểm tra cùng lúc
+const LOGIN_WINDOW = 15 * 60_000;
+const MAX_PER_IP = 10, MAX_PER_USER = 8, MAX_IN_FLIGHT = 3;
+const ipAttempts = new Map(), userAttempts = new Map(); // key → [timestamps]
+let loginsInFlight = 0;
+function ipKey(ip) {
+  ip = String(ip || '').replace(/^::ffff:/, '');
+  return ip.includes(':') ? ip.split(':').slice(0, 4).join(':') + '::/64' : ip;
 }
+function recent(map, key) {
+  const now = Date.now();
+  const list = (map.get(key) || []).filter(t => now - t < LOGIN_WINDOW);
+  if (list.length) map.set(key, list); else map.delete(key);
+  return list;
+}
+setInterval(() => { for (const m of [ipAttempts, userAttempts]) for (const k of [...m.keys()]) recent(m, k); }, 10 * 60_000).unref();
+
+// Chỉ những tài khoản easyhrm trong ALLOWED_USERS (.env) được dùng app; để trống = ai có tài khoản easyhrm cũng vào được
+const ALLOWED_USERS = new Set(String(process.env.ALLOWED_USERS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+const isAllowed = username => !ALLOWED_USERS.size || ALLOWED_USERS.has(String(username).toLowerCase());
+const activeUsers = () => db.listUsers().filter(u => isAllowed(u.username)); // job nền chỉ chạy cho người được phép
 
 app.post('/api/auth/login', wrap(async (req, res) => {
-  const username = String(req.body.username || '').trim();
-  const password = String(req.body.password || '');
+  const username = String(req.body.username || '').trim().slice(0, 100);
+  const password = String(req.body.password || '').slice(0, 200);
   const remember = req.body.remember !== false;
   if (!username || !password) return res.status(400).json({ error: 'Nhập tài khoản và mật khẩu' });
-  if (tooManyAttempts(req.ip)) return res.status(429).json({ error: 'Thử sai quá nhiều lần, đợi 5 phút' });
+  const ip = ipKey(req.ip), ukey = username.toLowerCase();
+  if (recent(ipAttempts, ip).length >= MAX_PER_IP || recent(userAttempts, ukey).length >= MAX_PER_USER) {
+    return res.status(429).json({ error: 'Thử sai quá nhiều lần, đợi 15 phút rồi thử lại' });
+  }
+  if (loginsInFlight >= MAX_IN_FLIGHT) return res.status(429).json({ error: 'Máy chủ đang bận, thử lại sau vài giây' });
+  const stamp = Date.now();
+  ipAttempts.set(ip, [...recent(ipAttempts, ip), stamp]);
+  userAttempts.set(ukey, [...recent(userAttempts, ukey), stamp]);
+  const forget = () => {
+    for (const [m, k] of [[ipAttempts, ip], [userAttempts, ukey]]) {
+      const l = (m.get(k) || []).filter(t => t !== stamp);
+      if (l.length) m.set(k, l); else m.delete(k);
+    }
+  };
+  if (!isAllowed(username)) return res.status(403).json({ error: 'Tài khoản này chưa được cấp quyền dùng Helpdesk Notes — liên hệ người quản trị app' });
 
   let cookies;
+  loginsInFlight++;
   try {
     cookies = await verifyLogin(username, password);
   } catch (e) {
-    if (e instanceof InvalidCredentials) {
-      attempts.get(req.ip).push(Date.now());
-      return res.status(401).json({ error: e.message });
-    }
-    return res.status(502).json({ error: 'Không kết nối được hotro.easyhrm.vn: ' + e.message });
+    if (e instanceof InvalidCredentials) return res.status(401).json({ error: e.message }); // giữ lượt thử sai
+    forget();
+    console.error('[login] easyhrm:', e.message);
+    return res.status(502).json({ error: 'Không kết nối được hotro.easyhrm.vn, thử lại sau' });
+  } finally {
+    loginsInFlight--;
   }
+  forget();
   const user = db.upsertUser(username, remember ? encrypt(password) : null);
   saveCookies(user.id, cookies);
   const token = newToken();
@@ -145,9 +189,9 @@ app.post('/local/compose', (req, res) => {
   for (const [k, v] of drafts) if (v.exp < now) drafts.delete(k);
   if (drafts.size >= 50) drafts.delete(drafts.keys().next().value);
   const id = randomBytes(12).toString('hex');
-  drafts.set(id, { text, exp: now + 10 * 60_000 });
-  // App/tab đang mở trên chính máy này → đẩy thẳng vào đó, không mở tab mới
   const me = db.desktopUser()?.id;
+  drafts.set(id, { text, exp: now + 10 * 60_000, userId: me || null }); // chỉ người dùng tại máy này đọc được
+  // App/tab đang mở trên chính máy này → đẩy thẳng vào đó, không mở tab mới
   const target = [...liveClients].reverse().find(c => c.local && (!me || c.userId === me));
   if (target) target.res.write(`event: compose\ndata: ${JSON.stringify({ id })}\n\n`);
   res.json({ id, url: `http://localhost:${PORT}/#compose=${id}`, delivered: Boolean(target) });
@@ -171,7 +215,7 @@ const localSeen = new Map(); // userId → lần ghi gần nhất (giảm ghi DB
 app.use('/api', (req, res, next) => {
   const token = readCookie(req, COOKIE);
   const user = token && db.sessionUser(hashToken(token));
-  if (!user) return res.status(401).json({ error: 'Chưa đăng nhập' });
+  if (!user || !isAllowed(user.username)) return res.status(401).json({ error: 'Chưa đăng nhập' });
   req.user = user;
   // Ghi nhận tài khoản đang dùng app trên chính máy này → chỉ người đó nhận thông báo Windows
   if (isLocalRequest(req) && Date.now() - (localSeen.get(user.id) || 0) > 60_000) {
@@ -190,6 +234,9 @@ app.get('/api/events', (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write('retry: 5000\n\n');
   const c = { res, userId: req.user.id, local: isLocalRequest(req) };
+  // Mỗi người tối đa 5 kết nối; mở thêm thì đóng kết nối cũ nhất
+  const mine = [...liveClients].filter(x => x.userId === c.userId);
+  if (mine.length >= 5) { mine[0].res.end(); liveClients.delete(mine[0]); }
   liveClients.add(c);
   const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
   req.on('close', () => { clearInterval(ping); liveClients.delete(c); });
@@ -198,8 +245,8 @@ app.get('/api/events', (req, res) => {
 // Lấy nội dung nháp từ phím tắt (dùng 1 lần)
 app.get('/api/compose/:id', (req, res) => {
   const d = drafts.get(String(req.params.id));
+  if (!d || d.exp < Date.now() || (d.userId && d.userId !== req.user.id)) return res.status(404).json({ error: 'Nội dung đã hết hạn — bấm phím tắt lại' });
   drafts.delete(String(req.params.id));
-  if (!d || d.exp < Date.now()) return res.status(404).json({ error: 'Nội dung đã hết hạn — bấm phím tắt lại' });
   res.json({ text: d.text });
 });
 
@@ -357,8 +404,13 @@ app.delete('/api/meetings/:id', wrap((req, res) => res.status(mt.deleteMeeting(u
 // Lỗi đọc body (quá lớn / JSON hỏng) → trả JSON tiếng Việt
 app.use((err, req, res, next) => {
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Dữ liệu quá lớn (ảnh tối đa 10MB/ảnh)' });
-  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Dữ liệu gửi lên không hợp lệ' });
-  next(err);
+  if (err?.type === 'entity.parse.failed' || err?.type === 'charset.unsupported' || err?.type === 'encoding.unsupported' || err?.status === 400 || err?.status === 415) {
+    return res.status(400).json({ error: 'Dữ liệu gửi lên không hợp lệ' });
+  }
+  // Không trả stack trace / đường dẫn máy chủ ra ngoài
+  console.error('[error]', req.method, req.path, err?.message);
+  if (res.headersSent) return res.end();
+  res.status(err?.status === 404 ? 404 : 500).json({ error: 'Lỗi máy chủ' });
 });
 
 app.listen(PORT, HOST, () => {
@@ -367,16 +419,16 @@ app.listen(PORT, HOST, () => {
   setTimeout(() => notify(PORT), 5000); // nhắc ngay khi khởi động nếu còn việc
   enqueue();
   // Dự án: đọc lại định kỳ; khi khởi động thì đọc nếu dữ liệu cũ hơn 30 phút
-  const pullAll = () => db.listUsers().forEach(u => pmPull(u.id));
+  const pullAll = () => activeUsers().forEach(u => pmPull(u.id));
   if (cron.validate(PM_CRON)) cron.schedule(PM_CRON, pullAll);
   const stale = u => !u.pm_pulled_at || Date.now() - new Date(u.pm_pulled_at.replace(' ', 'T')).getTime() > 30 * 60_000;
-  db.listUsers().filter(stale).forEach(u => pmPull(u.id));
+  activeUsers().filter(stale).forEach(u => pmPull(u.id));
   pmPush();
   console.log(`[pm] Lịch đọc dự án: ${PM_CRON}`);
   cron.schedule('* * * * *', () => { try { mt.remindUpcoming(PORT); } catch (e) { console.error('[meetings]', e.message); } });
   // Hỗ trợ: đọc ngược kanban định kỳ; khi khởi động thì đọc nếu cũ hơn 15 phút
-  if (cron.validate(HD_PULL_CRON)) cron.schedule(HD_PULL_CRON, () => db.listUsers().forEach(u => pullHelpdesk(u.id)));
+  if (cron.validate(HD_PULL_CRON)) cron.schedule(HD_PULL_CRON, () => activeUsers().forEach(u => pullHelpdesk(u.id)));
   const hdStale = u => !u.hd_pulled_at || Date.now() - new Date(u.hd_pulled_at.replace(' ', 'T')).getTime() > 15 * 60_000;
-  db.listUsers().filter(hdStale).forEach(u => pullHelpdesk(u.id));
+  activeUsers().filter(hdStale).forEach(u => pullHelpdesk(u.id));
   console.log(`[sync] Lịch đọc ngược kanban hỗ trợ: ${HD_PULL_CRON}`);
 });

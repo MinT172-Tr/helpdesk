@@ -120,10 +120,7 @@ export const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 export function upsertUser(username, passwordEnc) {
   db.prepare(`INSERT INTO users (username, password_enc, last_login) VALUES (?, ?, datetime('now','localtime'))
     ON CONFLICT(username) DO UPDATE SET password_enc = excluded.password_enc, last_login = excluded.last_login`).run(username, passwordEnc);
-  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-  // Việc tạo trước khi có đăng nhập (bản cũ) thuộc về người đăng nhập đầu tiên
-  db.prepare('UPDATE tasks SET user_id = ? WHERE user_id IS NULL').run(user.id);
-  return user;
+  return db.prepare('SELECT * FROM users WHERE username = ?').get(username);
 }
 export const getUser = id => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 export const listUsers = () => db.prepare('SELECT * FROM users').all();
