@@ -1,6 +1,6 @@
-// Service worker tối giản: cho phép cài app (PWA) và mở được giao diện khi mạng chập chờn.
-// Không bao giờ cache /api (dữ liệu cá nhân, luôn lấy mới).
-const CACHE = 'hn-shell-v7';
+﻿// Service worker tá»‘i giáº£n: cho phÃ©p cÃ i app (PWA) vÃ  má»Ÿ Ä‘Æ°á»£c giao diá»‡n khi máº¡ng cháº­p chá»n.
+// KhÃ´ng bao giá» cache /api (dá»¯ liá»‡u cÃ¡ nhÃ¢n, luÃ´n láº¥y má»›i).
+const CACHE = 'hn-shell-v12';
 const SHELL = ['/', '/style.css', '/app.js', '/pm.js', '/meetings.js', '/alerts.js', '/manifest.webmanifest', '/icons/icon.svg'];
 
 self.addEventListener('install', e => {
@@ -15,7 +15,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
-  // Mạng trước, lỗi mạng thì dùng bản đã lưu
+  // Máº¡ng trÆ°á»›c, lá»—i máº¡ng thÃ¬ dÃ¹ng báº£n Ä‘Ã£ lÆ°u
   e.respondWith(
     fetch(e.request)
       .then(res => {

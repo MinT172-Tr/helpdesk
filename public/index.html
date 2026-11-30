@@ -103,7 +103,8 @@
           </label>
         </div>
         <div class="hd-fields hd-only">
-          <label class="field"><span>Khách hàng <span class="req" aria-hidden="true">*</span></span><input name="customer" placeholder="vd. CÔNG TY TNHH ABC" maxlength="200" autocomplete="off"></label>
+          <label class="field"><span>Khách hàng <span class="req" aria-hidden="true">*</span></span><input name="customer" placeholder="vd. CÔNG TY TNHH ABC" maxlength="200" autocomplete="off" list="customerList"></label>
+          <datalist id="customerList"></datalist>
           <label class="field">Ưu tiên
             <select name="priority">
               <option value="normal">Trung bình</option>
@@ -116,7 +117,7 @@
           <label class="field">Dự án easyhrm <select name="project" id="projectSelect"></select></label>
         </div>
         <label class="field hd-only">Mô tả chi tiết
-          <textarea name="description" placeholder="Nội dung yêu cầu, MST, người liên hệ, lỗi gặp phải, các bước đã xử lý…" rows="3"></textarea>
+          <textarea name="description" placeholder="Nội dung yêu cầu, MST, người liên hệ, lỗi gặp phải, các bước đã xử lý… (Mẹo: copy tin nhắn Zalo rồi bấm Ctrl+Shift+H)" rows="3"></textarea>
         </label>
         <div class="attach hd-only" id="attachZone">
           <div class="thumbs" id="thumbs"></div>

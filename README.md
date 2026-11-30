@@ -30,6 +30,18 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
 - Máy chạy app phải luôn bật. Muốn link cố định thì dùng Cloudflare Tunnel có tên miền riêng hoặc triển khai lên server.
 - Server vẫn chỉ nghe `127.0.0.1`; tunnel kết nối từ chính máy này. App tin `X-Forwarded-*` chỉ từ loopback, tự bật cookie `Secure` + HSTS khi chạy qua HTTPS.
 
+## Tạo yêu cầu từ tin nhắn Zalo (copy → dán)
+- **Mọi máy, không cần cài gì:** copy tin nhắn → chuyển sang app/tab Helpdesk Notes → `Ctrl+V` (ngoài ô nhập) hoặc `Ctrl+Shift+H`.
+  Form "Yêu cầu hỗ trợ" tự điền: công việc = câu đầu (bỏ lời chào), mô tả = toàn bộ tin, ảnh dán vào → đính kèm.
+- **Máy chạy server:** bấm `Ctrl+Shift+H` ngay trong Zalo (cần script chạy nền):
+  ```powershell
+  npm run hotkey                 # chạy thử (biểu tượng ở khay hệ thống)
+  npm run hotkey -- -Install     # tự chạy khi đăng nhập Windows;  -Uninstall để gỡ;  -Key J để đổi phím
+  ```
+  App/web đang mở → điền vào cửa sổ đó (không mở tab mới); chưa mở → mở bằng app đã cài (giao thức `web+helpdesk:`), không có app thì mở web.
+  Script chỉ gửi được tới server trên chính máy này, kèm khoá trong `data/local.key`; nội dung dùng 1 lần, hết hạn sau 10 phút.
+- **Đoán khách hàng:** MST trùng ticket cũ → tên khách hàng đã có / dự án easyhrm (không phân biệt dấu) → cụm "Công ty / Bệnh viện / BV …" trong tin.
+
 ## Cài như ứng dụng trên máy tính (PWA)
 Mở app bằng Chrome/Edge (localhost hoặc link public) → bấm nút **Cài app** trên thanh trên cùng (hoặc biểu tượng cài đặt ở thanh địa chỉ). App có cửa sổ riêng, biểu tượng trên Start menu/Desktop/taskbar.
 

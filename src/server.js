@@ -2,7 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import * as db from './db.js';
 import { enqueue, syncState, refreshProjects, pullHelpdesk } from './sync.js';
 const HD_PULL_CRON = process.env.HD_PULL_CRON || '*/15 7-19 * * 1-6';
@@ -123,6 +124,38 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Phím tắt Copy → Ctrl+Shift+H (scripts/zalo-hotkey.ps1 trên máy này) ----------
+// Script gửi nội dung clipboard kèm khoá trong data/local.key (chỉ người dùng máy này đọc được),
+// nhận mã nháp dùng 1 lần rồi mở app tại /#compose=<mã>. Trang web lạ không gửi được vì không có khoá.
+const LOCAL_KEY = (() => {
+  const f = join(db.dataDir, 'local.key');
+  try { const k = readFileSync(f, 'utf8').trim(); if (k.length >= 32) return k; } catch { /* tạo mới */ }
+  const k = randomBytes(24).toString('hex');
+  writeFileSync(f, k, { mode: 0o600 });
+  return k;
+})();
+const drafts = new Map(); // mã → { text, exp }
+app.post('/local/compose', (req, res) => {
+  const key = Buffer.from(String(req.headers['x-local-key'] || ''));
+  const ok = isLocalRequest(req) && key.length === LOCAL_KEY.length && timingSafeEqual(key, Buffer.from(LOCAL_KEY));
+  if (!ok) return res.status(403).json({ error: 'Không được phép' });
+  const text = String(req.body?.text ?? '').slice(0, 20000).trim();
+  if (!text) return res.status(400).json({ error: 'Clipboard trống' });
+  const now = Date.now();
+  for (const [k, v] of drafts) if (v.exp < now) drafts.delete(k);
+  if (drafts.size >= 50) drafts.delete(drafts.keys().next().value);
+  const id = randomBytes(12).toString('hex');
+  drafts.set(id, { text, exp: now + 10 * 60_000 });
+  // App/tab đang mở trên chính máy này → đẩy thẳng vào đó, không mở tab mới
+  const me = db.desktopUser()?.id;
+  const target = [...liveClients].reverse().find(c => c.local && (!me || c.userId === me));
+  if (target) target.res.write(`event: compose\ndata: ${JSON.stringify({ id })}\n\n`);
+  res.json({ id, url: `http://localhost:${PORT}/#compose=${id}`, delivered: Boolean(target) });
+});
+
+// Kênh đẩy sự kiện tới các cửa sổ app đang mở (Server-Sent Events)
+const liveClients = new Set(); // { res, userId, local }
+
 /** Request mở trực tiếp trên máy chạy server (không qua tunnel/proxy). */
 function isLocalRequest(req) {
   const ip = req.socket.remoteAddress || '';
@@ -152,6 +185,23 @@ app.get('/api/auth/me', (req, res) => res.json({
   username: req.user.username, remember: Boolean(req.user.password_enc),
   desktop: db.desktopUser()?.id === req.user.id, // máy này đang nhận thông báo Windows cho tài khoản này
 }));
+
+app.get('/api/events', (req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write('retry: 5000\n\n');
+  const c = { res, userId: req.user.id, local: isLocalRequest(req) };
+  liveClients.add(c);
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  req.on('close', () => { clearInterval(ping); liveClients.delete(c); });
+});
+
+// Lấy nội dung nháp từ phím tắt (dùng 1 lần)
+app.get('/api/compose/:id', (req, res) => {
+  const d = drafts.get(String(req.params.id));
+  drafts.delete(String(req.params.id));
+  if (!d || d.exp < Date.now()) return res.status(404).json({ error: 'Nội dung đã hết hạn — bấm phím tắt lại' });
+  res.json({ text: d.text });
+});
 
 // ---------- Tasks ----------
 const uid = req => req.user.id;

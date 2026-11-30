@@ -522,8 +522,10 @@ async function pollStatus() {
 
 // ---------- Đăng nhập ----------
 let pollTimer;
+let liveSource = null; // kênh nhận nội dung từ phím tắt (startLive)
 function showLogin() {
   clearInterval(pollTimer);
+  liveSource?.close();
   if (dlg.open) dlg.close();
   $('#app').classList.add('hidden');
   $('#loginScreen').classList.remove('hidden');
@@ -604,6 +606,9 @@ function showApp(me) {
   loadProjects();
   setDest(dest);
   window.startAlerts?.();
+  loadCustomerList();
+  applyCompose();
+  startLive();
   pollStatus();
   clearInterval(pollTimer);
   pollTimer = setInterval(pollStatus, 4000);
@@ -634,6 +639,215 @@ $('#logoutBtn').addEventListener('click', async () => {
   await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   showLogin();
 });
+
+// ---------- Tạo yêu cầu từ nội dung vừa copy (Zalo…) — phím tắt Ctrl+Shift+H, xem scripts/zalo-hotkey.ps1 ----------
+// Mã nháp đến từ: /#compose=<mã> (mở bằng trình duyệt) hoặc /?compose=web+helpdesk:<mã> (mở bằng app đã cài)
+const usedCompose = new Set(); // mã đã dùng (cùng 1 lần mở có thể đến từ cả URL lẫn launchQueue)
+function takeComposeId(href = location.href) {
+  const u = new URL(href);
+  const raw = u.hash.startsWith('#compose=') ? u.hash.slice(9) : u.searchParams.get('compose') || '';
+  const m = /([a-f0-9]{24})$/.exec(raw);
+  if (!m || usedCompose.has(m[1])) return false;
+  try { sessionStorage.setItem('hn.compose', m[1]); } catch { /* bỏ qua */ }
+  if (href === location.href) history.replaceState(null, '', location.pathname);
+  return true;
+}
+takeComposeId(); // giữ lại qua bước đăng nhập nếu chưa đăng nhập
+const appVisible = () => !$('#app').classList.contains('hidden');
+window.addEventListener('hashchange', () => { if (takeComposeId() && appVisible()) applyCompose(); });
+// App đã cài đang mở sẵn → Chrome đưa cửa sổ lên trước và chuyển link vào đây (launch_handler: focus-existing)
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(p => { if (p.targetURL && takeComposeId(p.targetURL) && appVisible()) applyCompose(); });
+}
+
+// ---------- Đoán tên khách hàng từ nội dung (1. MST  2. tên đã biết  3. cụm "Công ty / Bệnh viện …") ----------
+// So khớp không phân biệt hoa thường, có dấu hay không dấu
+const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd')
+  .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Tiền tố chung, bỏ đi để lấy phần tên riêng: "BỆNH VIỆN ĐA KHOA BÌNH CHÁNH" → "binh chanh"
+const GENERIC = /^(benh vien|bv|bvdk|bvđk|da khoa|dk|khu vuc|kv|thanh pho|tp|quoc te|cong ty|cty|ct|tnhh|co phan|cp|tap doan|chi nhanh|trung tam y te|ttyt|trung tam|phong kham|pk|nha thuoc|truong)\s+/;
+function coreName(name) {
+  let s = fold(name);
+  for (let i = 0; i < 8; i++) { const t = s.replace(GENERIC, ''); if (t === s) break; s = t; }
+  return s;
+}
+// MST: chỉ lấy khi có chữ "MST / mã số thuế" đứng trước, hoặc dạng 10 số-3 số (tránh nhầm số điện thoại)
+const MST_RE = /(?:mst|m[ãa] s[ốo] thu[ếe]|tax code)\s*(?:là|:|\.|-)?\s*(\d{10}(?:-\d{3})?)(?!\d)|(?<!\d)(\d{10}-\d{3})(?!\d)/giu;
+const findMsts = text => [...String(text || '').matchAll(MST_RE)].map(m => m[1] || m[2]);
+
+let customerNames = [];           // để gợi ý khi gõ
+let customerKeys = [];            // [{ name, key }] — key là tên đầy đủ hoặc phần tên riêng (đã bỏ dấu)
+let mstCustomer = new Map();      // MST → khách hàng (học từ các ticket đã tạo)
+async function loadCustomerList() {
+  const [tasks, projects] = await Promise.all([api('/api/tasks').catch(() => []), api('/api/pm/projects').catch(() => [])]);
+  const names = new Map(); // tên đã bỏ dấu → tên hiển thị (ưu tiên cách bạn đã từng gõ)
+  mstCustomer = new Map();
+  for (const t of [...tasks].reverse()) { // ticket mới nhất ghi đè
+    if (!t.customer) continue;
+    if (!names.has(fold(t.customer))) names.set(fold(t.customer), t.customer);
+    for (const m of findMsts(`${t.title} ${t.description || ''}`)) mstCustomer.set(m, t.customer);
+  }
+  for (const p of projects) {
+    const n = String(p.name || '').split(' - ')[0].trim(); // "BV ĐK TP QUẢNG NINH - Làm hồ sơ thầu" → bỏ phần sau
+    if (n && !names.has(fold(n))) names.set(fold(n), n);
+  }
+  customerNames = [...names.values()];
+  customerKeys = customerNames.flatMap(name => {
+    const full = fold(name), core = coreName(name);
+    // phần tên riêng phải đủ dài để không khớp nhầm (vd. "city")
+    return [{ name, key: full }, ...(core !== full && core.length >= 5 ? [{ name, key: core }] : [])];
+  }).filter(k => k.key.length >= 3);
+  $('#customerList').innerHTML = customerNames.map(c => `<option value="${esc(c)}"></option>`).join('');
+  return customerNames;
+}
+
+// 3. Cụm tên tổ chức ngay trong tin: "bên Cty TNHH Minh Phát không xuất được…" → "Cty TNHH Minh Phát"
+const ORG_PREFIX = /(?<![\p{L}\d])(công ty|cty|bệnh viện|bvđk|bv|trung tâm y tế|ttyt|phòng khám|nhà thuốc)\s+/iu;
+const STOP_WORDS = new Set('không ko k bị cần đang muốn báo gửi có đã chưa em anh chị nhờ hỏi xin lỗi vẫn mới thì là ạ nhé với và nhưng vì do của bên đó này ở tại cho được'.split(' '));
+function orgFromText(text) {
+  const m = ORG_PREFIX.exec(text);
+  if (!m) return '';
+  const words = [];
+  for (const w of text.slice(m.index + m[0].length).split(/\s+/)) {
+    const clean = w.replace(/[,.;:!?()"“”]+$/, '');
+    if (!clean || STOP_WORDS.has(clean.toLowerCase())) break;
+    words.push(clean);
+    if (clean !== w || words.length >= 8) break; // gặp dấu câu thì dừng
+  }
+  return words.length ? `${m[1].charAt(0).toUpperCase()}${m[1].slice(1)} ${words.join(' ')}` : '';
+}
+
+// Tiêu đề easyhrm = "Khách hàng - Công việc" → bỏ tên khách khỏi câu công việc cho khỏi lặp
+// "BV Nhà Bè báo lỗi in phiếu thu" + khách "BỆNH VIỆN ĐA KHOA NHÀ BÈ" → "Báo lỗi in phiếu thu"
+const LEAD_WORDS = new Set('ben o tai cua bv bvdk benh vien da khoa dk cty cong ty tnhh cp co phan pk phong kham ttyt'.split(' '));
+function stripCustomer(title, name) {
+  const keys = new Set([fold(name), coreName(name)].filter(k => k.length >= 3));
+  const words = title.split(/\s+/);
+  const fw = words.map(fold);
+  for (let i = 0; i < words.length; i++) {
+    for (let j = i + 1; j <= Math.min(words.length, i + 12); j++) {
+      if (!keys.has(fw.slice(i, j).filter(Boolean).join(' '))) continue;
+      let start = i;
+      while (start > 0 && LEAD_WORDS.has(fw[start - 1])) start--;
+      const rest = [...words.slice(0, start), ...words.slice(j)].join(' ').replace(/^[\s,.;:–-]+/, '').trim();
+      return rest.length >= 4 ? rest.charAt(0).toUpperCase() + rest.slice(1) : title;
+    }
+  }
+  return title;
+}
+
+/** Trả về { name, why } — why để báo cho người dùng biết vì sao đoán như vậy. */
+function guessCustomer(text) {
+  for (const m of findMsts(text)) if (mstCustomer.has(m)) return { name: mstCustomer.get(m), why: `theo MST ${m}` };
+  const t = ` ${fold(text)} `;
+  const hit = customerKeys.filter(k => t.includes(` ${k.key} `)).sort((a, b) => b.key.length - a.key.length)[0];
+  if (hit) return { name: hit.name, why: 'theo tên khách hàng đã có' };
+  const org = orgFromText(text);
+  if (org) return { name: org, why: 'lấy từ nội dung tin' };
+  return { name: '', why: '' };
+}
+
+// Bỏ dòng giờ/ngày, lời chào ("Dạ", "Chào em", "Anh Minh ơi"…), lấy câu đầu làm tên công việc
+const TIME_LINE = /^(\d{1,2}:\d{2}(\s*(SA|CH|AM|PM))?|hôm nay|hôm qua|\d{1,2}\/\d{1,2}(\/\d{2,4})?)$/i;
+const GREET = /^(dạ|vâng|xin chào|chào|hi|hello|alo|ạ)(\s+(anh|chị|em|bạn|ad|admin|a|c|e))?(?=[\s,.!:]|$)[\s,.!:]*/iu;
+const CALL = /^(anh|chị|em|bạn|ad|admin|a|c|e)(\s+\p{L}+)?\s+ơi(?=[\s,.!:]|$)[\s,.!:]*/iu;
+function guessTitle(text) {
+  const lines = text.split(/\r?\n/).map(x => x.trim()).filter(x => x && !TIME_LINE.test(x));
+  for (const line of lines) {
+    let s = line;
+    for (let i = 0; i < 5; i++) {
+      const t = s.replace(GREET, '').replace(CALL, '');
+      if (t === s) break;
+      s = t;
+    }
+    if (s.length < 4) continue;
+    const sentence = s.split(/(?<=[.?!])\s/)[0];
+    if (sentence.length >= 15) s = sentence;
+    s = s.replace(/[.?!…\s]+$/, '');
+    if (s.length > 90) s = s.slice(0, 90).replace(/\s+\S*$/, '');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  return '';
+}
+
+async function applyCompose() {
+  let id = null;
+  try { id = sessionStorage.getItem('hn.compose'); sessionStorage.removeItem('hn.compose'); } catch { /* bỏ qua */ }
+  if (!id || usedCompose.has(id)) return;
+  usedCompose.add(id);
+  document.querySelector('.tab[data-view="tasks"]')?.click();
+  setDest('helpdesk');
+  let text;
+  try { ({ text } = await api('/api/compose/' + id)); } catch (e) { quickInfo(e.message, true); return; }
+  await fillCompose(text);
+  // Cửa sổ đang nằm dưới (tab ẩn) → nhắc bằng thông báo, bấm vào là nhảy tới form
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    const n = new Notification('Helpdesk Notes — đã điền form yêu cầu', { body: text.slice(0, 120), icon: '/icons/icon-192.png', tag: 'compose' });
+    n.onclick = () => { window.focus(); n.close(); };
+  }
+}
+
+/** Điền form "Yêu cầu hỗ trợ" từ nội dung đã copy: tiêu đề = câu đầu, mô tả = toàn bộ, đoán khách hàng. */
+async function fillCompose(text) {
+  text = String(text || '').trim();
+  if (!text) return;
+  document.querySelector('.tab[data-view="tasks"]')?.click();
+  setDest('helpdesk');
+  await loadCustomerList();
+  const f = $('#quickForm');
+  f.title.value = guessTitle(text);
+  f.description.value = text;
+  const g = guessCustomer(text);
+  f.customer.value = g.name; // nội dung mới → khách hàng theo nội dung mới (để trống nếu không đoán được)
+  if (g.name) f.title.value = stripCustomer(f.title.value, g.name);
+  updateTitlePreview();
+  quickInfo(g.name
+    ? `Đã điền từ nội dung vừa copy — khách hàng đoán ${g.why}, kiểm tra lại rồi bấm Lưu.`
+    : 'Đã điền từ nội dung vừa copy — chưa đoán được khách hàng, nhập Khách hàng rồi bấm Lưu.');
+  window.focus();
+  f.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  (f.customer.value.trim() ? f.title : f.customer).focus();
+}
+
+// Trên mọi máy (không cần cài gì): đang ở app/tab Helpdesk Notes → Ctrl+Shift+H lấy nội dung clipboard
+document.addEventListener('keydown', async e => {
+  if (!(e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyH') || !appVisible()) return;
+  e.preventDefault();
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text.trim()) fillCompose(text);
+    else quickInfo('Clipboard đang trống — copy tin nhắn trước rồi bấm lại.', true);
+  } catch {
+    quickInfo('Trình duyệt chưa cho đọc clipboard — bấm Ctrl+V để dán nội dung.', true);
+  }
+});
+// …hoặc Ctrl+V ở bất kỳ đâu ngoài ô nhập: chữ → điền form, ảnh → đính kèm
+document.addEventListener('paste', e => {
+  if (e.defaultPrevented || !appVisible() || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if ($('dialog[open]')) return; // đang mở hộp thoại chi tiết
+  const imgs = imagesFromClipboard(e);
+  const text = e.clipboardData?.getData('text/plain') || '';
+  if (!imgs.length && !text.trim()) return;
+  e.preventDefault();
+  if (text.trim()) fillCompose(text);
+  if (imgs.length) { document.querySelector('.tab[data-view="tasks"]')?.click(); setDest('helpdesk'); addPending(imgs); }
+});
+
+// Nhận nội dung từ phím tắt trên máy chạy server (scripts/zalo-hotkey.ps1) ngay trong cửa sổ đang mở
+// (liveSource khai báo cạnh pollTimer)
+function startLive() {
+  liveSource?.close();
+  if (!('EventSource' in window)) return;
+  liveSource = new EventSource('/api/events');
+  liveSource.addEventListener('compose', ev => {
+    try {
+      const { id } = JSON.parse(ev.data);
+      if (!/^[a-f0-9]{24}$/.test(id) || usedCompose.has(id)) return;
+      sessionStorage.setItem('hn.compose', id);
+    } catch { return; }
+    applyCompose();
+  });
+}
 
 api('/api/auth/me').then(showApp).catch(() => {});
 

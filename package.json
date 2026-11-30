@@ -12,7 +12,8 @@
     "inspect": "node --disable-warning=ExperimentalWarning scripts/inspect.js",
     "setup": "npm install && npx playwright install chromium",
     "public": "powershell -ExecutionPolicy Bypass -File scripts/public-tunnel.ps1",
-    "tailscale": "powershell -ExecutionPolicy Bypass -File scripts/tailscale.ps1"
+    "tailscale": "powershell -ExecutionPolicy Bypass -File scripts/tailscale.ps1",
+    "hotkey": "powershell -NoProfile -STA -ExecutionPolicy Bypass -File scripts/zalo-hotkey.ps1"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
