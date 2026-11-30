@@ -31,7 +31,8 @@ async function pullUser(page, user, auth) {
     const cards = await scanHelpdesk(page, auth);
     const r = db.applyRemoteCards(user.id, cards, user.display_name);
     syncState.lastPull[user.id] = { at: new Date().toISOString(), scanned: cards.length, updated: r.updated.length, imported: r.imported.length };
-    if (r.imported.length) {
+    // Thông báo Windows chỉ khi người này đang dùng app trên máy chạy server (người khác: chuông/trình duyệt của họ)
+    if (r.imported.length && db.desktopUser()?.id === user.id) {
       notifier.notify({
         title: `${r.imported.length} yêu cầu mới giao cho bạn trên easyhrm`,
         message: r.imported.slice(0, 3).map(c => `• ${c.code} ${c.title}`).join('\n'),

@@ -2,6 +2,18 @@
 import { db, getUser } from './db.js';
 
 export const PM_STATUSES = ['Mới', 'Đang làm', 'Vướng mắc', 'Chờ soát', 'Hoàn thành'];
+
+// Hạn riêng của task (đặt ở "Kế hoạch (Gantt)"); không có thì dùng ngày kết thúc giai đoạn
+if (!db.prepare('PRAGMA table_info(pm_tasks)').all().some(c => c.name === 'due_date')) {
+  db.exec('ALTER TABLE pm_tasks ADD COLUMN due_date TEXT');
+}
+
+/** bars: [{ name, from, to }] đọc từ tab Gantt (ngày dạng YYYY-MM-DD). Tên trùng task → hạn riêng của task. */
+export function saveTaskSchedule(userId, customerId, bars) {
+  db.prepare('UPDATE pm_tasks SET due_date = NULL WHERE user_id = ? AND customer_id = ?').run(userId, customerId);
+  const upd = db.prepare('UPDATE pm_tasks SET due_date = ? WHERE user_id = ? AND customer_id = ? AND title = ?');
+  for (const b of bars) if (b.to) upd.run(b.to, userId, customerId, b.name);
+}
 const INACTIVE_PROJECT = /Hoàn thành|Tạm dừng|Đã hủy/;
 const isOverdueBadge = b => /Trễ hạn|Quá hạn/i.test(b) && !/ĐÚNG HẠN/i.test(b);
 

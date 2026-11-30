@@ -1,7 +1,7 @@
 // Lịch họp: lưu trong app (không đồng bộ easyhrm), nhắc trước giờ họp bằng thông báo Windows.
 // Thời gian lưu dạng giờ địa phương 'YYYY-MM-DDTHH:MM' (cùng múi giờ với máy chạy app).
 import notifier from 'node-notifier';
-import { db, getUser } from './db.js';
+import { db, getUser, desktopUser } from './db.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS meetings (
@@ -115,9 +115,12 @@ export function meetingSummary(userId) {
 
 /** Chạy mỗi phút: nhắc cuộc họp sắp bắt đầu (trong khoảng remind_before phút). */
 export function remindUpcoming(port) {
+  // Thông báo Windows chỉ cho tài khoản đang dùng app trên máy này; người khác được trình duyệt của họ nhắc (alerts)
+  const owner = desktopUser();
+  if (!owner) return;
   const now = localNow();
-  const rows = db.prepare(`SELECT * FROM meetings WHERE status = 'scheduled' AND reminded = 0 AND remind_before > 0
-    AND start_at >= ? AND start_at <= ?`).all(now, localNow(1440));
+  const rows = db.prepare(`SELECT * FROM meetings WHERE user_id = ? AND status = 'scheduled' AND reminded = 0 AND remind_before > 0
+    AND start_at >= ? AND start_at <= ?`).all(owner.id, now, localNow(1440));
   for (const m of rows) {
     const minsLeft = Math.round((new Date(m.start_at) - Date.now()) / 60_000);
     if (minsLeft > m.remind_before) continue;

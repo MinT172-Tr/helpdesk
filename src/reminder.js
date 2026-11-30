@@ -1,63 +1,50 @@
-// Nhắc hẹn hằng ngày bằng thông báo Windows (trên máy chạy app) khi còn việc chưa xong.
+// Nhắc việc tồn đọng bằng thông báo Windows (trên máy chạy app): mặc định 8:15 và 17:15 hằng ngày.
+// Nội dung lấy từ alerts.js (cùng nguồn với chuông trên giao diện).
 import cron from 'node-cron';
 import notifier from 'node-notifier';
-import { openTasks, listUsers } from './db.js';
-import { myTasks, listProjects } from './pmdb.js';
-import { todayMeetings } from './meetings.js';
+import { desktopUser } from './db.js';
+import { buildAlerts } from './alerts.js';
+
+export const DEFAULT_REMINDER_CRON = '15 8,17 * * *';
 
 export function buildReminder(userId) {
-  const tasks = openTasks(userId);
-  // Task dự án của tôi chưa xong (bỏ dự án tạm dừng / đã xong)
-  const pmTasks = myTasks(userId).filter(t => !t.paused && !/Hoàn thành|Tạm dừng|Đã hủy/.test(t.project_status || ''));
-  const overduePhases = listProjects(userId).filter(p => p.mine && p.active).reduce((n, p) => n + p.overdue_phases, 0);
-  const nowT = new Date().toTimeString().slice(0, 5);
-  const meetings = todayMeetings(userId).filter(m => m.status === 'scheduled' && m.start_at.slice(11) >= nowT);
-  if (!tasks.length && !pmTasks.length && !overduePhases && !meetings.length) return null;
-
-  const today = new Date().toLocaleDateString('en-CA');
+  const a = buildAlerts(userId);
+  if (!a.items.length) return null;
   const parts = [];
-  if (meetings.length) parts.push(`${meetings.length} cuộc họp còn lại hôm nay`);
-  if (tasks.length) {
-    const overdue = tasks.filter(t => t.due_date && t.due_date < today).length;
-    const dueToday = tasks.filter(t => t.due_date === today).length;
-    parts.push(`${tasks.length} việc hỗ trợ${overdue ? ` (${overdue} quá hạn)` : ''}${dueToday ? ` (${dueToday} hạn hôm nay)` : ''}`);
-  }
-  if (pmTasks.length) {
-    const blocked = pmTasks.filter(t => (t.pending_status || t.status) === 'Vướng mắc').length;
-    parts.push(`${pmTasks.length} task dự án${blocked ? ` (${blocked} vướng mắc)` : ''}`);
-  }
-  if (overduePhases) parts.push(`${overduePhases} giai đoạn trễ hạn`);
-  const lines = [
-    ...meetings.slice(0, 2).map(m => `• ${m.start_at.slice(11)} họp: ${m.title}`),
-    ...tasks.slice(0, 2).map(t => `• ${t.title}`),
-    ...pmTasks.slice(0, 2).map(t => `• [${t.project_name}] ${t.title}`),
-  ];
-  return { title: parts.join(' · '), message: lines.join('\n') };
+  if (a.critical) parts.push(`${a.critical} quan trọng`);
+  if (a.warning) parts.push(`${a.warning} cần nhắc`);
+  if (a.info) parts.push(`${a.info} cuộc họp hôm nay`);
+  const icon = l => (l === 'critical' ? '‼' : l === 'warning' ? '•' : '◦');
+  return {
+    title: `Việc tồn đọng: ${parts.join(' · ')}`,
+    message: a.items.slice(0, 4).map(i => `${icon(i.level)} ${i.title} — ${i.detail.split(' · ')[0]}`).join('\n'),
+    alerts: a,
+  };
 }
 
-/** Gửi nhắc cho 1 người (userId) hoặc tất cả người dùng còn việc. Trả về số thông báo đã gửi. */
+/**
+ * Thông báo Windows chỉ gửi cho tài khoản đang dùng app trên chính máy chạy server (desktopUser).
+ * Người dùng ở máy khác (qua link public) nhận thông báo trong trình duyệt của họ (alerts.js phía giao diện).
+ * userId: chỉ gửi nếu đúng là tài khoản đó. Trả về số thông báo đã gửi.
+ */
 export function notify(port, userId) {
-  const users = listUsers().filter(u => userId === undefined || u.id === userId);
-  const multi = listUsers().length > 1;
-  let sent = 0;
-  for (const u of users) {
-    const r = buildReminder(u.id);
-    if (!r) continue;
-    notifier.notify({
-      title: multi ? `[${u.username}] ${r.title}` : r.title,
-      message: r.message || 'Mở Helpdesk Notes để xem',
-      appID: 'Helpdesk Notes',
-      open: `http://localhost:${port}`,
-      sound: true,
-      wait: false,
-    });
-    sent++;
-  }
-  return sent;
+  const u = desktopUser();
+  if (!u || (userId !== undefined && u.id !== userId)) return 0;
+  const r = buildReminder(u.id);
+  if (!r) return 0;
+  notifier.notify({
+    title: r.title,
+    message: r.message || 'Mở Helpdesk Notes để xem',
+    appID: 'Helpdesk Notes',
+    open: `http://localhost:${port}`,
+    sound: true,
+    wait: false,
+  });
+  return 1;
 }
 
 export function startReminder(port) {
-  const expr = process.env.REMINDER_CRON || '30 8,16 * * 1-5';
+  const expr = process.env.REMINDER_CRON || DEFAULT_REMINDER_CRON;
   if (!cron.validate(expr)) {
     console.warn(`[reminder] REMINDER_CRON không hợp lệ: ${expr}`);
     return;

@@ -18,6 +18,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-install" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
@@ -50,6 +51,22 @@
       <button class="tab" data-view="dashboard">Thống kê</button>
     </nav>
     <div class="sync" id="syncBadge" title="Trạng thái đồng bộ lên hotro.easyhrm.vn"><i></i><span>…</span></div>
+    <div class="bell-wrap">
+      <button id="bellBtn" class="icon-btn bell" aria-label="Cảnh báo" aria-haspopup="dialog" aria-expanded="false" title="Cảnh báo">
+        <svg><use href="#i-bell"/></svg><span class="bell-count hidden" id="bellCount"></span>
+      </button>
+      <div id="bellPanel" class="bell-panel hidden" role="dialog" aria-label="Danh sách cảnh báo">
+        <header class="bell-head">
+          <b>Cảnh báo</b>
+          <span id="bellSummary" class="muted small"></span>
+        </header>
+        <div id="bellList" class="bell-list"></div>
+        <footer class="bell-foot">
+          <span class="muted small" id="bellNote">Nhắc tự động 8:15 và 17:15 hằng ngày</span>
+          <button id="notifPerm" class="btn small hidden">Bật thông báo trên thiết bị này</button>
+        </footer>
+      </div>
+    </div>
     <button id="installBtn" class="btn small install hidden" title="Cài Helpdesk Notes như một ứng dụng trên máy"><svg><use href="#i-install"/></svg> Cài app</button>
     <div class="user">
       <span class="avatar" id="avatar" aria-hidden="true"></span>
@@ -315,6 +332,14 @@
       <input name="title" class="title-input" required maxlength="300" aria-label="Tên công việc">
       <button value="cancel" class="icon-btn" aria-label="Đóng"><svg><use href="#i-x"/></svg></button>
     </header>
+    <section class="late-box hidden" id="lateBox" aria-live="polite">
+      <p class="late-title" id="lateTitle"></p>
+      <div class="late-form" id="lateForm">
+        <textarea id="lateReason" rows="2" placeholder="Vì sao việc này chưa xong? vd. Chờ khách gửi file, chờ kỹ thuật xử lý…" aria-label="Lý do tồn đọng"></textarea>
+        <button type="button" class="btn primary" id="lateSave">Lưu lý do</button>
+      </div>
+      <ul class="late-history" id="lateHistory"></ul>
+    </section>
     <div class="dlg-grid">
       <label class="field">Trạng thái
         <select name="status">
@@ -368,5 +393,6 @@
 <script src="app.js"></script>
 <script src="pm.js"></script>
 <script src="meetings.js"></script>
+<script src="alerts.js"></script>
 </body>
 </html>

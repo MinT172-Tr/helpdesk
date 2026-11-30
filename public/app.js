@@ -49,7 +49,7 @@ function renderTasks(tasks) {
     return `<div class="task ${t.status}" data-id="${t.id}">
       <span class="prio ${t.priority}" title="Ưu tiên: ${PRIO[t.priority]}"></span>
       <div>
-        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${t.customer && !t.title.toLowerCase().startsWith(t.customer.toLowerCase()) ? `<span class="cust">${esc(t.customer)}</span> – ` : ''}${esc(t.title)}${t.origin === 'easyhrm' ? '<span class="from-ehrm" title="Thẻ được giao cho bạn trên easyhrm, app tự thêm vào">từ easyhrm</span>' : ''}</div>
+        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${t.customer && !t.title.toLowerCase().startsWith(t.customer.toLowerCase()) ? `<span class="cust">${esc(t.customer)}</span> – ` : ''}${esc(t.title)}${t.origin === 'easyhrm' ? '<span class="from-ehrm" title="Thẻ được giao cho bạn trên easyhrm, app tự thêm vào">từ easyhrm</span>' : ''}${t.is_late ? (t.late_reason_today ? '<span class="pill-late ok" title="Quá hạn trong ngày — đã ghi lý do hôm nay">Tồn đọng · đã có lý do</span>' : '<span class="pill-late need" title="Việc phải xong trong ngày — mở để ghi lý do">Cần bổ sung lý do</span>') : ''}</div>
         <div class="meta">
           ${t.due_date ? `<span class="${overdue ? 'overdue' : ''}">Hạn ${fmtDate(t.due_date)}${overdue ? ' · quá hạn' : ''}</span>` : ''}
           ${t.file_count ? `<span>${t.file_count} ảnh</span>` : ''}
@@ -303,8 +303,39 @@ async function openDetail(id) {
   form.project_view.value = current.project || (current.remote_ref ? '(thẻ có sẵn)' : '');
   renderDetailExtras();
   renderDetailFiles();
+  loadLate();
   dlg.showModal();
 }
+
+// ---------- Lý do tồn đọng (việc phải xong trong ngày) ----------
+async function loadLate() {
+  const box = $('#lateBox');
+  box.classList.add('hidden');
+  const { late, reasons } = await api(`/api/tasks/${current.id}/late`).catch(() => ({ late: null, reasons: [] }));
+  if (!late && !reasons.length) return;
+  box.classList.remove('hidden');
+  box.classList.toggle('ok', !late || late.hasReason);
+  const dl = late ? late.deadline.split('-').reverse().join('/') : '';
+  $('#lateTitle').textContent = !late
+    ? 'Lịch sử lý do tồn đọng'
+    : late.hasReason
+      ? `Việc tồn đọng ${late.daysLate} ngày (hạn ${dl}) — đã ghi lý do hôm nay.`
+      : `Việc này phải xong trong ngày ${dl} nhưng đã quá hạn ${late.daysLate} ngày. Hãy bổ sung lý do:`;
+  $('#lateHistory').innerHTML = reasons.map(r => `<li><b>${r.day.split('-').reverse().join('/')}:</b> ${esc(r.reason)}</li>`).join('');
+  $('#lateReason').value = '';
+}
+$('#lateSave').addEventListener('click', async () => {
+  const reason = $('#lateReason').value.trim();
+  if (!reason) { $('#lateReason').focus(); return; }
+  try {
+    await api(`/api/tasks/${current.id}/late`, { method: 'POST', body: { reason } });
+    current = await api(`/api/tasks/${current.id}`);
+    renderDetailExtras();
+    await loadLate();
+    loadTasks();
+    window.loadAlerts?.();
+  } catch (err) { alert(err.message); }
+});
 
 function renderDetailFiles() {
   const files = current.files || [];
@@ -436,7 +467,14 @@ $('#dueList').addEventListener('click', e => {
 });
 $('#remindNow').addEventListener('click', async () => {
   const r = await api('/api/remind-now', { method: 'POST' });
-  if (!r.sent) alert('Không còn việc chưa xong nên không có gì để nhắc.');
+  if (r.sent) return; // đã hiện thông báo Windows trên máy chạy app
+  // Thiết bị khác (hoặc không có việc tồn đọng): nhắc bằng thông báo trình duyệt của chính tài khoản này
+  const a = await api('/api/alerts');
+  if (!a.items.length) return alert('Không có việc tồn đọng nên không có gì để nhắc.');
+  const body = a.items.slice(0, 4).map(i => `• ${i.title} — ${i.detail.split(' · ')[0]}`).join('\n');
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(`Việc tồn đọng: ${a.critical} quan trọng · ${a.warning} cần nhắc`, { body, icon: '/icons/icon-192.png' });
+  } else alert(`Việc tồn đọng: ${a.critical} quan trọng · ${a.warning} cần nhắc\n\n${body}\n\n(Bấm chuông → "Bật thông báo trên thiết bị này" để nhận thông báo)`);
 });
 
 // ---------- Chung ----------
@@ -450,6 +488,7 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
 
 function refresh() {
   updateGreeting();
+  window.loadAlerts?.();
   if (view === 'projects') return window.loadPm?.();
   if (view === 'meetings') return window.loadMeetings?.();
   return view === 'tasks' ? loadTasks() : loadDashboard();
@@ -553,6 +592,7 @@ function showApp(me) {
   refresh();
   loadProjects();
   setDest(dest);
+  window.startAlerts?.();
   pollStatus();
   clearInterval(pollTimer);
   pollTimer = setInterval(pollStatus, 4000);

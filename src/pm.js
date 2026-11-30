@@ -102,6 +102,22 @@ async function readBoard(page) {
   });
 }
 
+/** Tab Gantt: mỗi thanh có tooltip "Tên — dd/mm/yyyy → dd/mm/yyyy[ — ...]". */
+async function readGantt(page, customerId) {
+  await page.goto(`${baseUrl()}/customer/${Number(customerId)}/gantt`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('Gantt — Tiến độ Dự án').first().waitFor({ timeout: 25000 });
+  await page.waitForTimeout(1000);
+  return page.evaluate(() => {
+    const iso = d => d.split('/').reverse().join('-');
+    const seen = new Map();
+    for (const el of document.querySelectorAll('[title]')) {
+      const m = el.getAttribute('title').match(/^(.+?) — (\d{2}\/\d{2}\/\d{4}) → (\d{2}\/\d{2}\/\d{4})/);
+      if (m) seen.set(m[1].trim(), { name: m[1].trim(), from: iso(m[2]), to: iso(m[3]) });
+    }
+    return [...seen.values()];
+  });
+}
+
 /** Tên hiển thị của người dùng: lấy từ ô "Người phụ trách" mặc định trong form tạo yêu cầu hỗ trợ (mở rồi Huỷ). */
 async function readDisplayName(page, auth) {
   await gotoKanban(page, auth);
@@ -137,6 +153,10 @@ async function pullUser(browser, userId) {
       try {
         await openBoard(page, p.customer_id);
         pm.saveBoard(userId, p.customer_id, await readBoard(page));
+        // Dự án đang chạy: đọc thêm Gantt để lấy hạn riêng của task (cho cảnh báo sắp hết hạn)
+        if (!/Hoàn thành|Tạm dừng|Đã hủy|Chưa khởi tạo/.test(p.status || '')) {
+          pm.saveTaskSchedule(userId, p.customer_id, await readGantt(page, p.customer_id).catch(() => []));
+        }
       } catch (e) {
         console.warn(`[pm] bỏ qua dự án #${p.customer_id}: ${e.message.split('\n')[0]}`);
       }

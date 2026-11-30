@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import * as db from './db.js';
 import { enqueue, syncState, refreshProjects, pullHelpdesk } from './sync.js';
 const HD_PULL_CRON = process.env.HD_PULL_CRON || '*/15 7-19 * * 1-6';
-import { startReminder, notify } from './reminder.js';
+import { startReminder, notify, DEFAULT_REMINDER_CRON } from './reminder.js';
+import { buildAlerts } from './alerts.js';
 import { verifyLogin, saveCookies, clearSession, InvalidCredentials } from './easyhrm.js';
 import { encrypt, newToken, hashToken } from './secret.js';
 import cron from 'node-cron';
@@ -115,21 +116,39 @@ app.post('/api/auth/logout', (req, res) => {
     db.deleteSession(hashToken(token));
     // Không ghi nhớ mật khẩu → xoá luôn phiên easyhrm của người này
     if (user && !user.password_enc) clearSession(user.id);
+    // Đăng xuất trên máy chạy server → máy này thôi nhận thông báo Windows của người đó
+    if (user && isLocalRequest(req)) db.clearLocal(user.id);
   }
   setSessionCookie(req, res, '', 0);
   res.json({ ok: true });
 });
 
+/** Request mở trực tiếp trên máy chạy server (không qua tunnel/proxy). */
+function isLocalRequest(req) {
+  const ip = req.socket.remoteAddress || '';
+  const direct = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip);
+  return direct && !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'];
+}
+
 // Mọi /api phía dưới cần đăng nhập
+const localSeen = new Map(); // userId → lần ghi gần nhất (giảm ghi DB)
 app.use('/api', (req, res, next) => {
   const token = readCookie(req, COOKIE);
   const user = token && db.sessionUser(hashToken(token));
   if (!user) return res.status(401).json({ error: 'Chưa đăng nhập' });
   req.user = user;
+  // Ghi nhận tài khoản đang dùng app trên chính máy này → chỉ người đó nhận thông báo Windows
+  if (isLocalRequest(req) && Date.now() - (localSeen.get(user.id) || 0) > 60_000) {
+    localSeen.set(user.id, Date.now());
+    db.touchLocal(user.id);
+  }
   next();
 });
 
-app.get('/api/auth/me', (req, res) => res.json({ username: req.user.username, remember: Boolean(req.user.password_enc) }));
+app.get('/api/auth/me', (req, res) => res.json({
+  username: req.user.username, remember: Boolean(req.user.password_enc),
+  desktop: db.desktopUser()?.id === req.user.id, // máy này đang nhận thông báo Windows cho tài khoản này
+}));
 
 // ---------- Tasks ----------
 const uid = req => req.user.id;
@@ -192,13 +211,14 @@ app.post('/api/tasks/:id/notes', wrap((req, res) => {
 
 app.post('/api/sync', (req, res) => { enqueue(); res.json({ ok: true }); });
 app.post('/api/pull', (req, res) => { pullHelpdesk(uid(req)); res.json({ ok: true }); });
+app.get('/api/alerts', wrap((req, res) => res.json(buildAlerts(uid(req)))));
 app.get('/api/projects', (req, res) => res.json(db.userProjects(uid(req))));
 app.post('/api/projects/refresh', (req, res) => { refreshProjects(uid(req)); res.json({ ok: true }); });
 app.get('/api/status', (req, res) => res.json({
   running: syncState.running,
   lastRun: syncState.lastRun,
   lastError: syncState.errors[uid(req)] || null,
-  reminderCron: process.env.REMINDER_CRON || '30 8,16 * * 1-5',
+  reminderCron: process.env.REMINDER_CRON || DEFAULT_REMINDER_CRON,
   publicUrl: publicUrl(),
   pull: {
     at: req.user.hd_pulled_at || null,
@@ -216,7 +236,25 @@ function publicUrl() {
   } catch { return null; }
 }
 app.get('/api/stats', wrap((req, res) => res.json(db.stats(uid(req)))));
-app.post('/api/remind-now', (req, res) => res.json({ sent: notify(PORT, uid(req)) > 0 }));
+// Thử nhắc: trên máy chạy server → thông báo Windows; thiết bị khác → giao diện tự hiện thông báo trình duyệt
+app.post('/api/remind-now', (req, res) => {
+  if (isLocalRequest(req)) db.touchLocal(uid(req));
+  const sent = notify(PORT, uid(req)) > 0;
+  res.json({ sent, desktop: sent });
+});
+
+// ---------- Lý do tồn đọng ----------
+app.get('/api/tasks/:id/late', wrap((req, res) => {
+  const t = db.getTask(uid(req), idOf(req));
+  if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
+  const late = db.lateTasks(uid(req)).find(x => x.id === t.id) || null;
+  res.json({ late, reasons: db.lateReasons(uid(req), t.id) });
+}));
+app.post('/api/tasks/:id/late', wrap((req, res) => {
+  const t = db.addLateReason(uid(req), idOf(req), req.body.reason);
+  if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
+  res.status(201).json({ ok: true });
+}));
 
 // ---------- Quản trị dự án ----------
 const PM_CRON = process.env.PM_PULL_CRON || '*/30 7-19 * * 1-6';

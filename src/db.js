@@ -62,6 +62,16 @@ addColumn('users', 'pm_error', 'TEXT');
 addColumn('users', 'hd_pulled_at', 'TEXT');                     // lần cuối đọc ngược kanban hỗ trợ
 addColumn('users', 'hd_error', 'TEXT');
 addColumn('tasks', 'origin', "TEXT NOT NULL DEFAULT 'app'");    // app | easyhrm (thêm tự động từ kanban)
+addColumn('users', 'local_seen_at', 'TEXT');                    // lần cuối dùng app trực tiếp trên máy chạy server
+db.exec(`CREATE TABLE IF NOT EXISTS late_reasons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,                 -- ngày việc bị tồn (YYYY-MM-DD)
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE (task_id, day)
+)`); // lý do tồn đọng: việc hỗ trợ phải xong trong ngày, qua ngày phải ghi lý do
 db.exec(`CREATE TABLE IF NOT EXISTS ignored_refs (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   ref TEXT NOT NULL,
@@ -138,7 +148,10 @@ export const deleteSession = tokenHash => db.prepare('DELETE FROM app_sessions W
 
 // ---------- Tasks (luôn lọc theo user) ----------
 export function listTasks(userId, { status, q } = {}) {
-  let sql = 'SELECT tasks.*, (SELECT COUNT(*) FROM task_files f WHERE f.task_id = tasks.id) AS file_count FROM tasks WHERE user_id = ?';
+  let sql = `SELECT tasks.*, (SELECT COUNT(*) FROM task_files f WHERE f.task_id = tasks.id) AS file_count,
+    (status != 'done' AND COALESCE(due_date, substr(created_at, 1, 10)) < date('now','localtime')) AS is_late,
+    EXISTS (SELECT 1 FROM late_reasons r WHERE r.task_id = tasks.id AND r.day = date('now','localtime')) AS late_reason_today
+    FROM tasks WHERE user_id = ?`;
   const args = [userId];
   if (status && STATUSES.includes(status)) { sql += ' AND status = ?'; args.push(status); }
   if (q) { sql += ' AND (title LIKE ? OR customer LIKE ? OR description LIKE ?)'; args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
@@ -218,6 +231,47 @@ export function addNote(userId, id, content) {
   db.prepare('INSERT INTO task_notes (task_id, content) VALUES (?, ?)').run(id, text);
   db.prepare("UPDATE tasks SET updated_at = datetime('now','localtime'), sync_status = 'pending' WHERE id = ?").run(id);
   return getTask(userId, id);
+}
+
+// ---------- Việc phải xong trong ngày → qua ngày phải ghi lý do ----------
+const isoToday = () => new Date().toLocaleDateString('en-CA');
+
+/** Hạn của việc hỗ trợ: hạn xử lý nếu có, không thì chính ngày tạo việc. */
+export const taskDeadline = t => t.due_date || String(t.created_at).slice(0, 10);
+
+/** Việc đang tồn (quá hạn, chưa xong) và đã/chưa có lý do cho hôm nay. */
+export function lateTasks(userId) {
+  const today = isoToday();
+  const reasons = new Set(db.prepare('SELECT task_id FROM late_reasons WHERE user_id = ? AND day = ?').all(userId, today).map(r => r.task_id));
+  return db.prepare("SELECT * FROM tasks WHERE user_id = ? AND status != 'done'").all(userId)
+    .filter(t => taskDeadline(t) < today)
+    .map(t => ({ ...t, deadline: taskDeadline(t), daysLate: Math.round((new Date(today) - new Date(taskDeadline(t))) / 86400000), hasReason: reasons.has(t.id) }));
+}
+
+export function addLateReason(userId, taskId, reason) {
+  const text = String(reason ?? '').trim().slice(0, 2000);
+  if (text.length < 5) throw new Error('Ghi rõ lý do (ít nhất vài chữ)');
+  const t = getTask(userId, taskId);
+  if (!t) return null;
+  const today = isoToday();
+  db.prepare(`INSERT INTO late_reasons (user_id, task_id, day, reason) VALUES (?,?,?,?)
+    ON CONFLICT(task_id, day) DO UPDATE SET reason = excluded.reason, created_at = datetime('now','localtime')`).run(userId, taskId, today, text);
+  // Ghi vào nhật ký xử lý để dễ theo dõi
+  db.prepare('INSERT INTO task_notes (task_id, content) VALUES (?, ?)').run(taskId, `Lý do tồn đọng ngày ${today.split('-').reverse().join('/')}: ${text}`);
+  return getTask(userId, taskId);
+}
+
+export const lateReasons = (userId, taskId) =>
+  db.prepare('SELECT day, reason, created_at FROM late_reasons WHERE user_id = ? AND task_id = ? ORDER BY day DESC').all(userId, taskId);
+
+// ---------- Tài khoản đang dùng app trên máy chạy server (nhận thông báo Windows) ----------
+export const touchLocal = userId => db.prepare("UPDATE users SET local_seen_at = datetime('now','localtime') WHERE id = ?").run(userId);
+export const clearLocal = userId => db.prepare('UPDATE users SET local_seen_at = NULL WHERE id = ?').run(userId);
+/** Người dùng gần nhất dùng app trực tiếp trên máy này và còn phiên đăng nhập. */
+export function desktopUser() {
+  return db.prepare(`SELECT u.* FROM users u WHERE u.local_seen_at IS NOT NULL
+    AND EXISTS (SELECT 1 FROM app_sessions s WHERE s.user_id = u.id AND s.expires_at > datetime('now','localtime'))
+    ORDER BY u.local_seen_at DESC LIMIT 1`).get() || null;
 }
 
 // ---------- Đồng bộ ngược từ kanban hỗ trợ ----------
