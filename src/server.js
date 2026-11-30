@@ -11,6 +11,7 @@ import { encrypt, newToken, hashToken } from './secret.js';
 import cron from 'node-cron';
 import * as pm from './pmdb.js';
 import { pmPull, pmPush, pmState } from './pm.js';
+import * as mt from './meetings.js';
 
 const PORT = Number(process.env.PORT || 5080);
 // Mặc định chỉ localhost. Đặt HOST=0.0.0.0 để đồng nghiệp trong mạng LAN dùng chung (nên đặt sau HTTPS).
@@ -185,6 +186,20 @@ app.post('/api/pm/projects/:cid/tasks', wrap((req, res) => {
 }));
 app.post('/api/pm/refresh', (req, res) => { pm.retryErrors(uid(req)); pmPush(); pmPull(uid(req)); res.json({ ok: true }); });
 
+// ---------- Lịch họp ----------
+app.get('/api/meetings', wrap((req, res) => res.json(mt.listMeetings(uid(req), req.query))));
+app.get('/api/meetings/summary', wrap((req, res) => res.json(mt.meetingSummary(uid(req)))));
+app.get('/api/meetings/:id', wrap((req, res) => {
+  const m = mt.getMeeting(uid(req), idOf(req));
+  m ? res.json(m) : res.status(404).json({ error: 'Không tìm thấy cuộc họp' });
+}));
+app.post('/api/meetings', wrap((req, res) => res.status(201).json(mt.createMeeting(uid(req), req.body))));
+app.put('/api/meetings/:id', wrap((req, res) => {
+  const m = mt.updateMeeting(uid(req), idOf(req), req.body);
+  m ? res.json(m) : res.status(404).json({ error: 'Không tìm thấy cuộc họp' });
+}));
+app.delete('/api/meetings/:id', wrap((req, res) => res.status(mt.deleteMeeting(uid(req), idOf(req)) ? 204 : 404).end()));
+
 app.listen(PORT, HOST, () => {
   console.log(`Helpdesk Notes: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   startReminder(PORT);
@@ -197,4 +212,5 @@ app.listen(PORT, HOST, () => {
   db.listUsers().filter(stale).forEach(u => pmPull(u.id));
   pmPush();
   console.log(`[pm] Lịch đọc dự án: ${PM_CRON}`);
+  cron.schedule('* * * * *', () => { try { mt.remindUpcoming(PORT); } catch (e) { console.error('[meetings]', e.message); } });
 });

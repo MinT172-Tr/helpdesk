@@ -3,16 +3,20 @@ import cron from 'node-cron';
 import notifier from 'node-notifier';
 import { openTasks, listUsers } from './db.js';
 import { myTasks, listProjects } from './pmdb.js';
+import { todayMeetings } from './meetings.js';
 
 export function buildReminder(userId) {
   const tasks = openTasks(userId);
   // Task dự án của tôi chưa xong (bỏ dự án tạm dừng / đã xong)
   const pmTasks = myTasks(userId).filter(t => !t.paused && !/Hoàn thành|Tạm dừng|Đã hủy/.test(t.project_status || ''));
   const overduePhases = listProjects(userId).filter(p => p.mine && p.active).reduce((n, p) => n + p.overdue_phases, 0);
-  if (!tasks.length && !pmTasks.length && !overduePhases) return null;
+  const nowT = new Date().toTimeString().slice(0, 5);
+  const meetings = todayMeetings(userId).filter(m => m.status === 'scheduled' && m.start_at.slice(11) >= nowT);
+  if (!tasks.length && !pmTasks.length && !overduePhases && !meetings.length) return null;
 
   const today = new Date().toLocaleDateString('en-CA');
   const parts = [];
+  if (meetings.length) parts.push(`${meetings.length} cuộc họp còn lại hôm nay`);
   if (tasks.length) {
     const overdue = tasks.filter(t => t.due_date && t.due_date < today).length;
     const dueToday = tasks.filter(t => t.due_date === today).length;
@@ -24,6 +28,7 @@ export function buildReminder(userId) {
   }
   if (overduePhases) parts.push(`${overduePhases} giai đoạn trễ hạn`);
   const lines = [
+    ...meetings.slice(0, 2).map(m => `• ${m.start_at.slice(11)} họp: ${m.title}`),
     ...tasks.slice(0, 2).map(t => `• ${t.title}`),
     ...pmTasks.slice(0, 2).map(t => `• [${t.project_name}] ${t.title}`),
   ];

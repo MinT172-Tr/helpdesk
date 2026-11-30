@@ -45,6 +45,7 @@
     <div class="wordmark">Helpdesk <em>Notes</em></div>
     <nav class="tabs" aria-label="Chuyển trang">
       <button class="tab active" data-view="tasks">Công việc</button>
+      <button class="tab" data-view="meetings">Lịch họp</button>
       <button class="tab" data-view="projects">Dự án</button>
       <button class="tab" data-view="dashboard">Thống kê</button>
     </nav>
@@ -85,7 +86,7 @@
           </label>
         </div>
         <div class="hd-fields hd-only">
-          <label class="field">Khách hàng <input name="customer" placeholder="Tên đơn vị" maxlength="200"></label>
+          <label class="field"><span>Khách hàng <span class="req" aria-hidden="true">*</span></span><input name="customer" placeholder="vd. CÔNG TY TNHH ABC" maxlength="200" autocomplete="off"></label>
           <label class="field">Ưu tiên
             <select name="priority">
               <option value="normal">Trung bình</option>
@@ -97,11 +98,15 @@
           <label class="field">Hạn xử lý <input name="due_date" type="date"></label>
           <label class="field">Dự án easyhrm <select name="project" id="projectSelect"></select></label>
         </div>
+        <label class="field hd-only">Mô tả chi tiết
+          <textarea name="description" placeholder="Nội dung yêu cầu, MST, người liên hệ, lỗi gặp phải, các bước đã xử lý…" rows="3"></textarea>
+        </label>
+        <p class="title-preview hd-only" id="titlePreview" aria-live="polite"></p>
         <details class="more hd-only">
-          <summary>Thêm mô tả hoặc gắn thẻ có sẵn</summary>
+          <summary>Gắn vào thẻ đã có trên easyhrm</summary>
           <div class="more-body">
             <label class="field">Mã thẻ có sẵn <input name="remote_ref" placeholder="vd. DACT-1645 — để trống để tạo thẻ mới" maxlength="30" autocomplete="off"></label>
-            <label class="field">Mô tả <textarea name="description" placeholder="Chi tiết yêu cầu, thông tin khách hàng…" rows="3"></textarea></label>
+            <p class="muted small">Khi gắn thẻ có sẵn, app lấy tiêu đề từ easyhrm về và chỉ cập nhật trạng thái, cấp độ.</p>
           </div>
         </details>
         <div class="composer-foot">
@@ -124,6 +129,49 @@
     </section>
 
     <section id="taskList" class="sheet"></section>
+  </main>
+
+  <main id="view-meetings" class="view hidden">
+    <section class="composer">
+      <form id="mtForm" class="quick" autocomplete="off">
+        <input name="title" class="title-field" placeholder="Họp gì? vd. Demo EasySign cho BV Vinmec" maxlength="300" aria-label="Tiêu đề cuộc họp">
+        <div class="mt-when">
+          <label class="field">Ngày <input type="date" name="date"></label>
+          <label class="field">Bắt đầu <input type="time" name="start" step="300"></label>
+          <label class="field">Kết thúc <input type="time" name="end" step="300"></label>
+          <label class="field">Nhắc trước
+            <select name="remind_before">
+              <option value="0">Không nhắc</option><option value="5">5 phút</option><option value="10">10 phút</option>
+              <option value="15" selected>15 phút</option><option value="30">30 phút</option><option value="60">1 giờ</option>
+            </select>
+          </label>
+        </div>
+        <div class="mt-who">
+          <label class="field">Khách hàng <input name="customer" maxlength="200" placeholder="Tuỳ chọn"></label>
+          <label class="field">Địa điểm / link họp <input name="location" maxlength="500" placeholder="Phòng họp hoặc https://meet…"></label>
+          <label class="field">Người tham gia <input name="participants" maxlength="1000" placeholder="Anh Nam, chị Lan…"></label>
+        </div>
+        <label class="field">Nội dung chuẩn bị <textarea name="agenda" rows="2" placeholder="Mục tiêu buổi họp, tài liệu cần mang…"></textarea></label>
+        <div class="composer-foot">
+          <div id="mtInfo" class="quick-info" role="status"></div>
+          <button class="btn primary" type="submit" id="mtSave">Lưu lịch họp</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="week-nav">
+      <div class="week-title">
+        <h2 id="weekLabel"></h2>
+        <p class="muted small" id="weekSub"></p>
+      </div>
+      <div class="week-btns">
+        <button class="btn ghost small" id="weekPrev" aria-label="Tuần trước">‹ Tuần trước</button>
+        <button class="btn small" id="weekToday">Tuần này</button>
+        <button class="btn ghost small" id="weekNext" aria-label="Tuần sau">Tuần sau ›</button>
+      </div>
+    </section>
+    <section class="week-strip" id="weekStrip"></section>
+    <section id="agenda" class="agenda"></section>
   </main>
 
   <main id="view-projects" class="view hidden">
@@ -206,6 +254,50 @@
   </div>
 </dialog>
 
+<dialog id="mtDetail">
+  <form id="mtDetailForm" class="dlg" autocomplete="off">
+    <header class="dlg-head">
+      <input name="title" class="title-input" required maxlength="300" aria-label="Tiêu đề cuộc họp">
+      <button type="button" class="icon-btn" id="mtClose" aria-label="Đóng"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <div class="dlg-grid">
+      <label class="field">Ngày <input type="date" name="date" required></label>
+      <label class="field">Bắt đầu <input type="time" name="start" step="300" required></label>
+      <label class="field">Kết thúc <input type="time" name="end" step="300"></label>
+      <label class="field">Khách hàng <input name="customer" maxlength="200"></label>
+      <label class="field">Trạng thái
+        <select name="status">
+          <option value="scheduled">Đã lên lịch</option>
+          <option value="done">Đã họp</option>
+          <option value="cancelled">Đã huỷ</option>
+        </select>
+      </label>
+      <label class="field">Nhắc trước
+        <select name="remind_before">
+          <option value="0">Không nhắc</option><option value="5">5 phút</option><option value="10">10 phút</option>
+          <option value="15">15 phút</option><option value="30">30 phút</option><option value="60">1 giờ</option>
+        </select>
+      </label>
+    </div>
+    <div class="dlg-grid two">
+      <label class="field">Địa điểm / link họp <input name="location" maxlength="500"></label>
+      <label class="field">Người tham gia <input name="participants" maxlength="1000"></label>
+    </div>
+    <label class="field">Nội dung chuẩn bị <textarea name="agenda" rows="3"></textarea></label>
+    <div class="log">
+      <h4>Biên bản / kết luận</h4>
+      <textarea name="minutes" rows="5" placeholder="Đã thống nhất gì, ai làm gì, hạn khi nào…" aria-label="Biên bản họp"></textarea>
+    </div>
+    <footer class="dlg-foot">
+      <button type="button" id="mtDelete" class="btn ghost danger">Xoá</button>
+      <button type="button" id="mtIcs" class="btn ghost">Tải .ics</button>
+      <a id="mtJoin" class="btn ghost hidden" target="_blank" rel="noopener">Vào phòng họp <svg><use href="#i-ext"/></svg></a>
+      <span class="spacer"></span>
+      <button type="submit" class="btn primary">Lưu thay đổi</button>
+    </footer>
+  </form>
+</dialog>
+
 <dialog id="detail">
   <form method="dialog" id="detailForm" class="dlg">
     <header class="dlg-head">
@@ -256,5 +348,6 @@
 
 <script src="app.js"></script>
 <script src="pm.js"></script>
+<script src="meetings.js"></script>
 </body>
 </html>

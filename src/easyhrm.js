@@ -221,18 +221,26 @@ async function closeDrawer(page) {
   await page.waitForTimeout(500);
 }
 
+/** Tiêu đề thẻ trên easyhrm: "Khách hàng - Công việc xử lý" (bỏ trùng nếu tiêu đề đã bắt đầu bằng tên khách hàng). */
+export function remoteTitle(task) {
+  const title = String(task.title || '').trim();
+  const customer = String(task.customer || '').trim();
+  if (!customer || title.toLowerCase().startsWith(customer.toLowerCase())) return title;
+  return `${customer} - ${title}`;
+}
+
+/** Mô tả thẻ: chi tiết công việc (+ hạn xử lý nếu có). Khách hàng đã nằm ở tiêu đề. */
 function remoteDescription(task) {
-  const extra = [];
-  if (task.customer) extra.push(`Khách hàng: ${task.customer}`);
-  if (task.due_date) extra.push(`Hạn xử lý: ${task.due_date.split('-').reverse().join('/')}`);
-  return [task.description || '', extra.join('\n')].filter(Boolean).join('\n\n');
+  const due = task.due_date ? `Hạn xử lý: ${task.due_date.split('-').reverse().join('/')}` : '';
+  return [String(task.description || '').trim(), due].filter(Boolean).join('\n\n');
 }
 
 async function createCard(page, task, onSubmitted) {
+  const title = remoteTitle(task);
   await page.getByRole('button', { name: /Thêm yêu cầu/ }).click();
   const modal = page.locator('.helpdesk-modal').filter({ hasText: 'Tạo yêu cầu mới' }).first();
   await modal.waitFor({ state: 'visible' });
-  await modal.locator('input[type=text]').first().fill(task.title);
+  await modal.locator('input[type=text]').first().fill(title);
   if (task.project) {
     const projSel = modal.locator('select').first();
     const opts = await projSel.locator('option').allTextContents();
@@ -245,7 +253,7 @@ async function createCard(page, task, onSubmitted) {
   if (desc) await modal.locator('textarea').first().fill(desc);
   await modal.getByRole('button', { name: 'Lưu', exact: true }).click();
   // Đánh dấu "đã tạo" ngay khi bấm Lưu: nếu bước sau lỗi, lần thử lại chỉ tìm thẻ chứ không tạo trùng
-  await onSubmitted?.();
+  await onSubmitted?.(title);
   try {
     await modal.waitFor({ state: 'hidden', timeout: 20000 });
   } catch {
@@ -259,8 +267,8 @@ async function createCard(page, task, onSubmitted) {
 async function findCreatedCode(page, task) {
   await widenDateRange(page);
   if (task.project) await selectProjectFilter(page, task.project);
-  await searchTitle(page, task.remote_title || task.title);
-  const want = (task.remote_title || task.title).replace(/\s+/g, ' ').trim();
+  const want = (task.remote_title || remoteTitle(task)).replace(/\s+/g, ' ').trim();
+  await searchTitle(page, want);
   const codes = await page.evaluate(w => [...document.querySelectorAll('.card')].map(card => {
     const badge = card.querySelector('.badge.font-monospace');
     const text = card.firstElementChild?.innerText.replace(/\s+/g, ' ').trim() || '';
@@ -288,6 +296,10 @@ export async function pushTask(page, task, auth, hooks = {}) {
     await hooks.onRef?.(ref);
   }
 
+  // Thẻ "Đã đóng" bị ẩn khỏi kanban: nếu việc đã xong mà không còn thấy thẻ thì coi như đã đóng, không báo lỗi
+  if (task.status === 'done' && !(await findCard(page, ref, { titleHint: task.remote_title, project: task.project }))) {
+    return { ref, remoteTitle: task.remote_title, pull: {}, note: 'Thẻ đã đóng trên easyhrm' };
+  }
   await openCard(page, ref, { titleHint: task.remote_title, project: task.project });
   const remote = await readDrawer(page);
   const pull = {};

@@ -164,7 +164,9 @@ function clean(input) {
 export function createTask(userId, input) {
   const t = clean(input);
   if (!t.title && t.remote_ref) t.title = t.remote_ref; // sẽ lấy tiêu đề thật từ easyhrm khi đồng bộ
-  if (!t.title) throw new Error('Thiếu tiêu đề công việc');
+  if (!t.title) throw new Error('Nhập công việc xử lý');
+  // Thẻ mới: tiêu đề trên easyhrm = "Khách hàng - Công việc", nên bắt buộc có khách hàng
+  if (!t.remote_ref && !t.customer) throw new Error('Nhập tên khách hàng');
   t.user_id = userId;
   const cols = Object.keys(t);
   const r = db.prepare(`INSERT INTO tasks (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map(c => t[c]));

@@ -49,9 +49,8 @@ function renderTasks(tasks) {
     return `<div class="task ${t.status}" data-id="${t.id}">
       <span class="prio ${t.priority}" title="Ưu tiên: ${PRIO[t.priority]}"></span>
       <div>
-        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${esc(t.title)}</div>
+        <div class="t">${t.remote_ref ? `<span class="ref">${esc(t.remote_ref)}</span>` : ''}${t.customer && !t.title.toLowerCase().startsWith(t.customer.toLowerCase()) ? `<span class="cust">${esc(t.customer)}</span> – ` : ''}${esc(t.title)}</div>
         <div class="meta">
-          ${t.customer ? `<span>${esc(t.customer)}</span>` : ''}
           ${t.due_date ? `<span class="${overdue ? 'overdue' : ''}">Hạn ${fmtDate(t.due_date)}${overdue ? ' · quá hạn' : ''}</span>` : ''}
           <span>Cập nhật ${esc(t.updated_at.slice(8, 10) + '/' + t.updated_at.slice(5, 7) + ' ' + t.updated_at.slice(11, 16))}</span>
         </div>
@@ -101,10 +100,29 @@ function setDest(d) {
   });
   const f = $('#quickForm');
   f.classList.toggle('pm-mode', d === 'pm');
-  f.title.placeholder = d === 'pm' ? 'Task nào cần thêm vào dự án?' : 'Bạn đang xử lý việc gì?';
+  f.title.placeholder = d === 'pm' ? 'Task nào cần thêm vào dự án?' : 'Công việc xử lý, vd. Hỗ trợ cấu hình ký số';
   quickInfo('');
+  updateTitlePreview();
   if (d === 'pm') loadQuickProjects();
 }
+// Tiêu đề thẻ trên easyhrm = "Khách hàng - Công việc" (giống src/easyhrm.js → remoteTitle)
+function composeTitle(customer, title) {
+  customer = customer.trim(); title = title.trim();
+  if (!customer || title.toLowerCase().startsWith(customer.toLowerCase())) return title;
+  return title ? `${customer} - ${title}` : customer;
+}
+function updateTitlePreview() {
+  const f = $('#quickForm');
+  const el = $('#titlePreview');
+  if (f.remote_ref.value.trim()) { el.textContent = 'Gắn vào thẻ có sẵn — tiêu đề lấy từ easyhrm.'; return; }
+  const t = composeTitle(f.customer.value, f.title.value);
+  el.innerHTML = t && f.customer.value.trim() && f.title.value.trim() ? `Tiêu đề trên easyhrm: <b>${esc(t)}</b>` : '';
+}
+['title', 'customer', 'remote_ref'].forEach(n => $('#quickForm')[n].addEventListener('input', () => {
+  updateTitlePreview();
+  if ($('#quickInfo').classList.contains('err')) quickInfo('');
+}));
+
 $('#destSwitch').addEventListener('click', e => {
   const b = e.target.closest('.seg');
   if (b) setDest(b.dataset.dest);
@@ -164,8 +182,10 @@ $('#quickForm').addEventListener('submit', async e => {
   if (dest === 'pm') return submitPmQuick(e.target);
   const body = Object.fromEntries(new FormData(e.target));
   body.status = 'doing';
-  if (!body.title.trim() && !body.remote_ref.trim()) return quickInfo('Nhập tên công việc (hoặc mã thẻ có sẵn ở mục “Thêm mô tả”)', true);
-  if (body.remote_ref.trim()) delete body.project;
+  const linking = !!body.remote_ref.trim();
+  if (!linking && !body.customer.trim()) { e.target.customer.focus(); return quickInfo('Nhập tên khách hàng — sẽ đứng đầu tiêu đề thẻ trên easyhrm', true); }
+  if (!linking && !body.title.trim()) { e.target.title.focus(); return quickInfo('Nhập công việc xử lý', true); }
+  if (linking) delete body.project;
   const btn = $('#quickSave');
   btn.disabled = true;
   try {
@@ -174,6 +194,7 @@ $('#quickForm').addEventListener('submit', async e => {
     e.target.reset();
     e.target.project.value = project;
     quickInfo('Đã lưu. App sẽ tự đẩy lên easyhrm.');
+    updateTitlePreview();
     e.target.title.focus();
     loadTasks();
     updateGreeting();
@@ -320,6 +341,7 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
 function refresh() {
   updateGreeting();
   if (view === 'projects') return window.loadPm?.();
+  if (view === 'meetings') return window.loadMeetings?.();
   return view === 'tasks' ? loadTasks() : loadDashboard();
 }
 
@@ -359,19 +381,29 @@ function describeCron(expr) {
 async function updateGreeting() {
   const hr = new Date().getHours();
   const part = hr < 11 ? 'buổi sáng' : hr < 13 ? 'buổi trưa' : hr < 18 ? 'buổi chiều' : 'buổi tối';
-  const [s, pm] = await Promise.all([api('/api/stats').catch(() => null), api('/api/pm/summary').catch(() => null)]);
+  const [s, pm, mts] = await Promise.all([
+    api('/api/stats').catch(() => null), api('/api/pm/summary').catch(() => null), api('/api/meetings/summary').catch(() => null),
+  ]);
   const name = (pm?.me || $('#whoami').textContent).trim().split(/\s+/).pop();
   $('#greetTitle').textContent = `Chào ${part}, ${name}`;
   $('#avatar').textContent = name.slice(0, 1).toUpperCase();
   const date = new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric' });
   const bits = [];
-  if (s) bits.push(s.open ? `<b>${s.open}</b> việc hỗ trợ đang mở` : 'không còn việc hỗ trợ dang dở');
+  if (s?.open) bits.push(`<b>${s.open}</b> việc hỗ trợ đang mở`);
   if (pm?.myOpen) bits.push(`<b>${pm.myOpen}</b> task dự án của bạn`);
+  if (mts?.todayLeft) {
+    const n = mts.next && mts.next.start_at.slice(0, 10) === new Date().toLocaleDateString('en-CA') ? mts.next : null;
+    bits.push(`<b>${mts.todayLeft}</b> cuộc họp còn lại hôm nay${n ? ` (tiếp theo ${n.start_at.slice(11)} – ${esc(n.title)})` : ''}`);
+  }
   const hot = [];
   if (s?.overdue) hot.push(`${s.overdue} việc quá hạn`);
   if (s?.dueToday) hot.push(`${s.dueToday} việc đến hạn hôm nay`);
   if (pm?.blocked) hot.push(`${pm.blocked} task vướng mắc`);
-  $('#greetLine').innerHTML = `${date.charAt(0).toUpperCase() + date.slice(1)} · Bạn có ${bits.join(' và ')}.`
+  if (mts?.needMinutes) hot.push(`${mts.needMinutes} cuộc họp chưa ghi biên bản`);
+  // "a", "a và b", "a, b và c"
+  const list = bits.length > 1 ? `${bits.slice(0, -1).join(', ')} và ${bits.at(-1)}` : bits[0];
+  $('#greetLine').innerHTML = `${date.charAt(0).toUpperCase() + date.slice(1)} · `
+    + (list ? `Bạn có ${list}.` : 'Không có việc nào dang dở — một ngày nhẹ nhàng.')
     + (hot.length ? ` <span class="hot">Cần chú ý: ${hot.join(', ')}.</span>` : '');
 }
 

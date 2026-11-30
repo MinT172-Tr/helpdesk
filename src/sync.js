@@ -40,7 +40,7 @@ async function syncUser(browser, userId, ids) {
       db.setSync(id, { sync_status: 'syncing', sync_error: null });
       try {
         const r = await pushTask(page, task, auth, {
-          onCreated: () => db.setSync(id, { remote_created: 1, remote_title: task.title }),
+          onCreated: title => db.setSync(id, { remote_created: 1, remote_title: title }),
           onRef: ref => db.setSync(id, { remote_ref: ref }),
         });
         const fields = { sync_status: 'synced', sync_error: null, remote_ref: r.ref, synced_at: new Date().toLocaleString('sv-SE') };
