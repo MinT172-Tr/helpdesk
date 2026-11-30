@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Helpdesk Notes</title>
+  <meta name="theme-color" content="#0f6f73">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -14,6 +18,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-install" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -44,6 +49,7 @@
       <button class="tab" data-view="dashboard">Thống kê</button>
     </nav>
     <div class="sync" id="syncBadge" title="Trạng thái đồng bộ lên hotro.easyhrm.vn"><i></i><span>…</span></div>
+    <button id="installBtn" class="btn small install hidden" title="Cài Helpdesk Notes như một ứng dụng trên máy"><svg><use href="#i-install"/></svg> Cài app</button>
     <div class="user">
       <span class="avatar" id="avatar" aria-hidden="true"></span>
       <span id="whoami"></span>
@@ -177,6 +183,10 @@
           <button id="remindNow" class="btn ghost small">Thử nhắc ngay</button>
         </div>
       </div>
+    </section>
+    <section class="block access">
+      <h3>Truy cập từ thiết bị khác</h3>
+      <div id="accessInfo" class="access-row"></div>
     </section>
   </main>
 </div>

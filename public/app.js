@@ -290,6 +290,14 @@ async function loadDashboard() {
     ? due.map(t => `<div class="it" data-id="${t.id}"><span>${esc(t.title)}</span><span class="d">${t.due_date < today() ? 'Quá hạn ' : 'Hôm nay '}${fmtDate(t.due_date)}</span></div>`).join('')
     : '<div class="empty small-empty">Không có việc nào quá hạn. Tốt lắm!</div>';
   $('#cronInfo').textContent = `Lịch nhắc: ${describeCron(st.reminderCron)}`;
+  $('#accessInfo').innerHTML = st.publicUrl
+    ? `<code>${esc(st.publicUrl)}</code><button class="btn small" id="copyUrl">Sao chép</button>
+       <span class="muted">Mở link này trên điện thoại hoặc máy khác rồi đăng nhập bằng tài khoản easyhrm. Link đổi mỗi khi khởi động lại tunnel; máy chạy app phải luôn bật.</span>`
+    : `<span>Chưa mở link public.</span><span class="muted">Trên máy chạy app, chạy <code>npm run public</code> để có link HTTPS dùng từ thiết bị khác.</span>`;
+  $('#copyUrl')?.addEventListener('click', async e => {
+    await navigator.clipboard?.writeText(st.publicUrl).catch(() => {});
+    e.target.textContent = 'Đã chép';
+  });
 }
 $('#dueList').addEventListener('click', e => {
   const it = e.target.closest('.it');
@@ -408,3 +416,23 @@ $('#logoutBtn').addEventListener('click', async () => {
 });
 
 api('/api/auth/me').then(showApp).catch(() => {});
+
+// ---------- Cài app (PWA) ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installPrompt = e;
+  $('#installBtn').classList.remove('hidden');
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  $('#installBtn').classList.add('hidden');
+});
+$('#installBtn').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null;
+  $('#installBtn').classList.add('hidden');
+});

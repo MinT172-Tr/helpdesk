@@ -10,7 +10,18 @@ npm start            # http://localhost:5080
 Mở web, đăng nhập bằng tài khoản hotro.easyhrm.vn của bạn. Mỗi người dùng tài khoản riêng, và công việc, dashboard, phiên đồng bộ của từng người được tách riêng.
 
 Cấu hình tuỳ chọn: copy `.env.example` thành `.env`.
-Tự chạy khi mở máy: `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1`
+Tự chạy khi mở máy: `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1` (thêm `-Public` để mở luôn link public).
+
+## Dùng từ thiết bị khác (link public)
+```powershell
+npm run public       # tải cloudflared (lần đầu) và in ra link https://xxxx.trycloudflare.com
+```
+- Link HTTPS miễn phí qua Cloudflare Quick Tunnel, không cần tài khoản. Link **đổi mỗi lần chạy lại** và hiện trong app → Thống kê → "Truy cập từ thiết bị khác".
+- Máy chạy app phải luôn bật. Muốn link cố định thì dùng Cloudflare Tunnel có tên miền riêng hoặc triển khai lên server.
+- Server vẫn chỉ nghe `127.0.0.1`; tunnel kết nối từ chính máy này. App tin `X-Forwarded-*` chỉ từ loopback, tự bật cookie `Secure` + HSTS khi chạy qua HTTPS.
+
+## Cài như ứng dụng trên máy tính (PWA)
+Mở app bằng Chrome/Edge (localhost hoặc link public) → bấm nút **Cài app** trên thanh trên cùng (hoặc biểu tượng cài đặt ở thanh địa chỉ). App có cửa sổ riêng, biểu tượng trên Start menu/Desktop/taskbar.
 
 ## Cách hoạt động
 - **Đăng nhập:** app gửi tài khoản/mật khẩu tới `POST /api/auth/login` của easyhrm để kiểm tra. Đúng thì lưu cookie easyhrm của người đó vào `data/sessions/<id>.json` và tạo phiên app (cookie `HttpOnly; SameSite=Strict`, 30 ngày). Sai quá 10 lần trong 5 phút thì bị chặn tạm thời.

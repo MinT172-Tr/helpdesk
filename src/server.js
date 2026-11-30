@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import * as db from './db.js';
 import { enqueue, syncState, refreshProjects } from './sync.js';
 import { startReminder, notify } from './reminder.js';
@@ -19,8 +20,32 @@ const COOKIE = 'hn_session';
 
 const app = express();
 app.disable('x-powered-by');
+// Chạy sau Cloudflare Tunnel / reverse proxy trên chính máy này: tin X-Forwarded-* chỉ khi kết nối tới từ loopback,
+// để req.ip là IP thật của người dùng (chống dò mật khẩu) và req.secure = true khi truy cập qua HTTPS.
+app.set('trust proxy', 'loopback');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "style-src 'self' https://fonts.googleapis.com",
+    "style-src-attr 'unsafe-inline'", // chỉ cho thuộc tính style="" (độ dài thanh biểu đồ), không cho <style>/script inline
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; '));
+  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+  next();
+});
 app.use(express.json({ limit: '200kb' }));
-app.use(express.static(join(dirname(fileURLToPath(import.meta.url)), '..', 'public')));
+app.use(express.static(join(dirname(fileURLToPath(import.meta.url)), '..', 'public'), {
+  setHeaders: (res, path) => { if (/sw\.js$|\.html$/.test(path)) res.setHeader('Cache-Control', 'no-cache'); },
+}));
 
 const wrap = fn => async (req, res) => {
   try { await fn(req, res); } catch (e) { res.status(400).json({ error: e.message }); }
@@ -30,8 +55,8 @@ function readCookie(req, name) {
   const m = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(name + '='));
   return m ? decodeURIComponent(m.slice(name.length + 1)) : null;
 }
-function setSessionCookie(res, token, maxAgeSec) {
-  const secure = process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
+function setSessionCookie(req, res, token, maxAgeSec) {
+  const secure = req.secure || process.env.COOKIE_SECURE === 'true' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure}`);
 }
 
@@ -65,7 +90,7 @@ app.post('/api/auth/login', wrap(async (req, res) => {
   saveCookies(user.id, cookies);
   const token = newToken();
   db.createSession(hashToken(token), user.id, SESSION_DAYS);
-  setSessionCookie(res, token, SESSION_DAYS * 86400);
+  setSessionCookie(req, res, token, SESSION_DAYS * 86400);
   refreshProjects(user.id);
   if (!user.pm_pulled_at) pmPull(user.id);
   res.json({ username: user.username, remember: Boolean(user.password_enc) });
@@ -79,7 +104,7 @@ app.post('/api/auth/logout', (req, res) => {
     // Không ghi nhớ mật khẩu → xoá luôn phiên easyhrm của người này
     if (user && !user.password_enc) clearSession(user.id);
   }
-  setSessionCookie(res, '', 0);
+  setSessionCookie(req, res, '', 0);
   res.json({ ok: true });
 });
 
@@ -124,7 +149,16 @@ app.get('/api/status', (req, res) => res.json({
   lastRun: syncState.lastRun,
   lastError: syncState.errors[uid(req)] || null,
   reminderCron: process.env.REMINDER_CRON || '30 8,16 * * 1-5',
+  publicUrl: publicUrl(),
 }));
+
+// Link public hiện tại do scripts/public-tunnel.ps1 ghi ra (đổi mỗi lần mở tunnel)
+function publicUrl() {
+  try {
+    const u = readFileSync(join(db.dataDir, 'public-url.txt'), 'utf8').replace(/^﻿/, '').trim();
+    return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) ? u : null;
+  } catch { return null; }
+}
 app.get('/api/stats', wrap((req, res) => res.json(db.stats(uid(req)))));
 app.post('/api/remind-now', (req, res) => res.json({ sent: notify(PORT, uid(req)) > 0 }));
 
