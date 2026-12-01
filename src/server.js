@@ -395,6 +395,16 @@ function publicLink() {
   return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) ? { publicUrl: u, publicKind: 'cloudflare' } : { publicUrl: null, publicKind: null };
 }
 app.get('/api/stats', wrap((req, res) => res.json(db.stats(uid(req)))));
+// Dashboard cá nhân: hỗ trợ + task dự án của chính mình + lịch họp hôm nay
+app.get('/api/dashboard', wrap((req, res) => {
+  const u = db.getUser(uid(req));
+  res.json({
+    me: { username: u.username, name: u.display_name || u.username },
+    helpdesk: db.stats(uid(req)),
+    pm: pm.myTaskStats(uid(req)),
+    meetings: { ...mt.meetingSummary(uid(req)), list: mt.todayMeetings(uid(req)).map(m => ({ id: m.id, title: m.title, start_at: m.start_at, status: m.status })) },
+  });
+}));
 // Thử nhắc: trên máy chạy server → thông báo Windows; thiết bị khác → giao diện tự hiện thông báo trình duyệt
 app.post('/api/remind-now', (req, res) => {
   if (isLocalRequest(req)) db.touchLocal(uid(req));

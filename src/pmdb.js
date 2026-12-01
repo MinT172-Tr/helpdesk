@@ -119,6 +119,39 @@ export function myTasks(userId) {
     .all(userId, me, me);
 }
 
+/** Task dự án giao cho chính người dùng: theo trạng thái, theo dự án, hạn sắp tới (cho dashboard cá nhân). */
+export function myTaskStats(userId) {
+  const me = getUser(userId)?.display_name;
+  if (!me) return { me: null, total: 0, done: 0, open: 0, byStatus: {}, projects: [], overdue: [], dueSoon: [] };
+  const rows = db.prepare(`SELECT t.id, t.customer_id, t.code, t.title, t.due_date, COALESCE(t.pending_status, t.status, 'Mới') AS st, p.name AS project
+    FROM pm_tasks t JOIN pm_projects p ON p.user_id = t.user_id AND p.customer_id = t.customer_id
+    WHERE t.user_id = ? AND (t.assignee = ? OR (t.code IS NULL AND t.assign_to = ?))`).all(userId, me, me);
+  const open = rows.filter(r => r.st !== 'Hoàn thành');
+  const byStatus = {};
+  for (const r of open) byStatus[r.st] = (byStatus[r.st] || 0) + 1;
+  const proj = new Map();
+  for (const r of rows) {
+    const p = proj.get(r.customer_id) || { customer_id: r.customer_id, name: r.project, total: 0, done: 0, open: 0, blocked: 0 };
+    p.total++;
+    if (r.st === 'Hoàn thành') p.done++; else p.open++;
+    if (r.st === 'Vướng mắc') p.blocked++;
+    proj.set(r.customer_id, p);
+  }
+  const today = new Date().toLocaleDateString('en-CA');
+  const soon = new Date(); soon.setDate(soon.getDate() + 3);
+  const pick = r => ({ id: r.id, customer_id: r.customer_id, code: r.code, title: r.title, project: r.project, due_date: r.due_date, status: r.st });
+  return {
+    me,
+    total: rows.length,
+    done: rows.length - open.length,
+    open: open.length,
+    byStatus,
+    projects: [...proj.values()].filter(p => p.open).sort((a, b) => b.open - a.open || a.name.localeCompare(b.name, 'vi')),
+    overdue: open.filter(r => r.due_date && r.due_date < today).sort((a, b) => a.due_date.localeCompare(b.due_date)).map(pick),
+    dueSoon: open.filter(r => r.due_date && r.due_date >= today && r.due_date <= soon.toLocaleDateString('en-CA')).sort((a, b) => a.due_date.localeCompare(b.due_date)).map(pick),
+  };
+}
+
 export function summary(userId) {
   const projects = listProjects(userId);
   const u = getUser(userId);

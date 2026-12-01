@@ -372,5 +372,24 @@ export function stats(userId) {
     });
   }
   const topCustomers = db.prepare("SELECT customer, COUNT(*) n FROM tasks WHERE user_id = ? AND status != 'done' AND customer IS NOT NULL GROUP BY customer ORDER BY n DESC LIMIT 5").all(userId);
-  return { byStatus, byPriority, overdue, dueToday, syncErrors, syncPending, days, topCustomers, open: byStatus.todo + byStatus.doing + byStatus.waiting };
+  // Theo tuần (thứ 2 → chủ nhật) cho dashboard cá nhân
+  const monday = new Date(); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const prevMonday = new Date(monday); prevMonday.setDate(prevMonday.getDate() - 7);
+  const ymd = d => d.toLocaleDateString('en-CA');
+  const doneThisWeek = one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status = 'done' AND done_at >= ?", ymd(monday));
+  const doneLastWeek = one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status = 'done' AND done_at >= ? AND done_at < ?", ymd(prevMonday), ymd(monday));
+  const createdThisWeek = one('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND created_at >= ?', ymd(monday));
+  // Thời gian xử lý trung bình (giờ) của việc xong trong 30 ngày
+  const avgResolveHours = db.prepare(`SELECT AVG((julianday(done_at) - julianday(created_at)) * 24) h FROM tasks
+    WHERE user_id = ? AND status = 'done' AND done_at >= date('now','localtime','-30 days') AND done_at >= created_at`).get(userId).h;
+  // Ticket đứng yên ở Yêu cầu mới / Đang xử lý quá ngưỡng nhắc (cùng ngưỡng với chuông cảnh báo)
+  const stale = one(`SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status IN ('todo','doing')
+    AND (julianday('now','localtime') - julianday(COALESCE(status_changed_at, created_at))) * 1440 >= ?`, Number(process.env.STALE_WARN_MIN) || 60);
+  return {
+    byStatus, byPriority, overdue, dueToday, syncErrors, syncPending, days, topCustomers,
+    open: byStatus.todo + byStatus.doing + byStatus.waiting,
+    week: { start: ymd(monday), doneThisWeek, doneLastWeek, createdThisWeek },
+    avgResolveHours: avgResolveHours == null ? null : Math.round(avgResolveHours * 10) / 10,
+    stale,
+  };
 }

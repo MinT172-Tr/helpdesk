@@ -214,7 +214,7 @@
       </div>
       <button id="pmRefresh" class="btn ghost"><svg><use href="#i-refresh"/></svg> Làm mới</button>
     </section>
-    <section class="stats" id="pmKpis"></section>
+    <section class="tiles" id="pmKpis"></section>
 
     <section class="block">
       <h3>Task của tôi chưa xong</h3>
@@ -236,38 +236,80 @@
   </main>
 
   <main id="view-dashboard" class="view hidden">
-    <section class="stats" id="kpis"></section>
-    <section class="grid2">
-      <div class="block">
-        <h3>14 ngày gần nhất</h3>
-        <div class="legend"><span class="sw created"></span>Tạo mới <span class="sw done"></span>Hoàn thành</div>
-        <div id="trend" class="trend"></div>
-      </div>
-      <div class="block">
-        <h3>Theo trạng thái</h3>
-        <div id="byStatus" class="bars"></div>
-        <h3 class="mt">Việc đang mở theo ưu tiên</h3>
-        <div id="byPriority" class="bars"></div>
-      </div>
-    </section>
-    <section class="grid2">
-      <div class="block">
-        <h3>Quá hạn và đến hạn hôm nay</h3>
-        <div id="dueList" class="mini-list"></div>
-      </div>
-      <div class="block">
-        <h3>Khách hàng nhiều việc mở nhất</h3>
-        <div id="topCustomers" class="bars"></div>
-        <div class="remind">
-          <span id="cronInfo"></span>
-          <button id="remindNow" class="btn ghost small">Thử nhắc ngay</button>
+    <!-- Bảng cá nhân: ai đang xem + con số dẫn đầu -->
+    <section class="me-head">
+      <div class="me-id">
+        <span class="avatar lg" id="dAvatar" aria-hidden="true"></span>
+        <div>
+          <p class="eyebrow">Bảng của bạn · <span id="dWeek"></span></p>
+          <h2 id="dName"></h2>
+          <p class="me-line" id="dLine"></p>
         </div>
       </div>
+      <div class="hero" id="dHero">
+        <div class="hero-n" id="dHeroN">0</div>
+        <div class="hero-l">việc đang chờ bạn</div>
+        <div class="segbar thin" id="dHeroBar" role="img"></div>
+        <div class="hero-key" id="dHeroKey"></div>
+      </div>
     </section>
-    <section class="block access">
-      <h3>Truy cập từ thiết bị khác</h3>
-      <div id="accessInfo" class="access-row"></div>
+
+    <section class="attn" id="dAttention" aria-label="Cần chú ý"></section>
+
+    <section class="kpi-row" id="kpis"></section>
+
+    <section class="dash-grid">
+      <div class="panel">
+        <header class="panel-head">
+          <h3>Task dự án của bạn</h3>
+          <button class="link-btn" data-goto="projects">Mở Dự án →</button>
+        </header>
+        <div id="dPmEmpty" class="empty small-empty hidden"></div>
+        <div id="dPmBody">
+          <div class="segbar tall" id="dPmBar" role="img"></div>
+          <ul class="seg-legend" id="dPmLegend"></ul>
+          <p class="sub-h">Theo dự án <span class="muted" id="dPmProjNote"></span></p>
+          <ul class="meters" id="dPmProjects"></ul>
+        </div>
+      </div>
+      <div class="panel">
+        <header class="panel-head">
+          <h3>Hỗ trợ 14 ngày qua</h3>
+          <ul class="seg-legend inline" aria-label="Chú thích">
+            <li><i class="sw s-created"></i>Tạo mới</li>
+            <li><i class="sw s-done"></i>Hoàn thành</li>
+          </ul>
+        </header>
+        <div class="cols-wrap" id="trend"></div>
+        <details class="table-view">
+          <summary>Xem dạng bảng</summary>
+          <div id="trendTable"></div>
+        </details>
+      </div>
     </section>
+
+    <section class="dash-grid">
+      <div class="panel">
+        <header class="panel-head"><h3>Cần xử lý sớm</h3></header>
+        <div id="dueList" class="mini-list"></div>
+      </div>
+      <div class="panel">
+        <header class="panel-head"><h3>Khách hàng nhiều việc mở nhất</h3></header>
+        <div id="topCustomers" class="rank"></div>
+      </div>
+    </section>
+
+    <section class="dash-foot">
+      <div class="remind">
+        <span id="cronInfo"></span>
+        <button id="remindNow" class="btn ghost small">Thử nhắc ngay</button>
+      </div>
+      <div class="block access">
+        <h3>Truy cập từ thiết bị khác</h3>
+        <div id="accessInfo" class="access-row"></div>
+      </div>
+    </section>
+    <div class="viz-tip hidden" id="vizTip" role="tooltip"></div>
   </main>
 </div>
 

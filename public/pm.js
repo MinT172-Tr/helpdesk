@@ -36,6 +36,7 @@ async function loadPm() {
   schedulePmPoll(s.running || mine.some(t => t.pending_status || t.code == null));
 }
 window.loadPm = loadPm;
+window.openPmFromDashboard = cid => openPmProject(cid); // dashboard mở chi tiết dự án
 
 function schedulePmPoll(active) {
   clearTimeout(pmPollTimer);
@@ -49,13 +50,20 @@ function renderPmHead(s) {
     : 'Chưa đọc dữ liệu — bấm Làm mới';
   if (s.error) $('#pmPulled').innerHTML += ` · <span class="err-text">Lỗi: ${esc(s.error)}</span>`;
   $('#pmRefresh').disabled = s.running;
-  const kpi = (n, l, cls = '') => `<div class="stat ${cls}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  // Mỗi ô một tông theo ý nghĩa; ô cảnh báo bằng 0 chuyển sang tông "ổn" để đỏ/cam chỉ hiện khi thật sự cần chú ý
+  const tile = ({ n, label, tone, note, extra = '' }) => `<div class="tile t-${tone}">
+      <div class="tl"><i aria-hidden="true"></i>${label}</div>
+      <div class="tn">${n}</div>
+      <div class="tnote">${note}</div>${extra}
+    </div>`;
+  const warnTile = (n, label, tone, notes) => tile({ n, label, tone: n ? tone : 'ok', note: n ? notes[0] : notes[1] });
   $('#pmKpis').innerHTML =
-    kpi(s.active, `Dự án đang chạy / ${s.total}`) +
-    kpi(s.overdueProjects, 'Dự án quá hạn', s.overdueProjects ? 'bad' : '') +
-    kpi(s.overduePhases, 'Giai đoạn trễ hạn', s.overduePhases ? 'warn' : '') +
-    kpi(s.blocked, 'Task vướng mắc', s.blocked ? 'bad' : '') +
-    kpi(s.myOpen, 'Task của tôi chưa xong');
+    tile({ n: `${s.active}<small>/${s.total}</small>`, label: 'Dự án đang chạy', tone: 'accent', note: `${s.total - s.active} dự án đã xong / tạm dừng`,
+      extra: `<span class="tbar" role="img" aria-label="${s.active} trên ${s.total} dự án đang chạy"><i style="width:${s.total ? (s.active / s.total) * 100 : 0}%"></i></span>` }) +
+    warnTile(s.overdueProjects, 'Dự án quá hạn', 'danger', ['cần xem ngay', 'Không có — tốt']) +
+    warnTile(s.overduePhases, 'Giai đoạn trễ hạn', 'warn', ['nên đôn đốc', 'Không có — tốt']) +
+    warnTile(s.blocked, 'Task vướng mắc', 'danger', ['cần gỡ vướng', 'Không có — tốt']) +
+    tile({ n: s.myOpen, label: 'Task của tôi chưa xong', tone: 'info', note: s.myOpen ? 'giao cho bạn, xem bên dưới' : 'Đã xong hết' });
 }
 
 function renderPmMine(tasks, s) {

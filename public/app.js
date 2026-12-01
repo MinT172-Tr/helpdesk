@@ -427,39 +427,238 @@ $('#deleteTask').addEventListener('click', async () => {
   refresh();
 });
 
-// ---------- Dashboard ----------
-function bars(el, rows) {
-  const max = Math.max(1, ...rows.map(r => r.n));
-  el.innerHTML = rows.length
-    ? rows.map(r => `<div class="row"><span>${esc(r.label)}</span><div class="track"><div class="fill" style="width:${(r.n / max) * 100}%;${r.color ? `background:${r.color}` : ''}"></div></div><span class="v">${r.n}</span></div>`).join('')
-    : '<div class="empty" style="padding:12px">Chưa có dữ liệu</div>';
+// ---------- Dashboard: bảng cá nhân ----------
+// Màu biểu đồ lấy từ token CSS (--viz-*, --pm-*) đã kiểm tra mù màu; tên/số luôn đi kèm (chú thích, tooltip, bảng).
+const PM_ORDER = [ // thứ tự cố định — đổi vị trí sẽ đặt 2 màu khó phân biệt cạnh nhau
+  { key: 'Đang làm', cls: 'p-doing', v: '--pm-doing' },
+  { key: 'Chờ soát', cls: 'p-review', v: '--pm-review' },
+  { key: 'Mới', cls: 'p-new', v: '--pm-new' },
+  { key: 'Vướng mắc', cls: 'p-blocked', v: '--pm-blocked' },
+];
+const cssVar = v => `var(${v})`;
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ICON = {
+  alert: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1L8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6v3.5M8 11.6v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  clock: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.5V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  block: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.6 12.4l8.8-8.8" stroke="currentColor" stroke-width="1.6"/></svg>',
+  cal: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  sync: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 0 1-9.6 3.7M2.5 8a5.5 5.5 0 0 1 9.6-3.7M12 1.8v2.7H9.3M4 14.2v-2.7h2.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  ok: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m5.2 8.2 1.9 1.9 3.8-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+/** Số đếm chạy lên (bỏ qua nếu người dùng tắt hiệu ứng). */
+function countUp(el, to) {
+  if (reduceMotion() || !to) { el.textContent = to; return; }
+  const t0 = performance.now(), dur = 700;
+  const step = t => {
+    const k = Math.min(1, (t - t0) / dur);
+    el.textContent = Math.round(to * (1 - (1 - k) ** 3));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// Tooltip dùng chung: giá trị đậm, tên phụ; nội dung chèn bằng textContent
+function showTip(e, title, rows) {
+  const tip = $('#vizTip');
+  tip.replaceChildren();
+  const t = document.createElement('div'); t.className = 't'; t.textContent = title; tip.append(t);
+  for (const r of rows) {
+    const row = document.createElement('div'); row.className = 'r';
+    const key = document.createElement('i'); key.style.background = cssVar(r.color);
+    const name = document.createElement('span'); name.textContent = r.label;
+    const val = document.createElement('b'); val.textContent = r.value;
+    row.append(key, name, val); tip.append(row);
+  }
+  tip.classList.remove('hidden');
+  const rect = e.currentTarget?.getBoundingClientRect?.() || e.target.getBoundingClientRect();
+  const x = e.clientX || rect.left + rect.width / 2, y = e.clientY || rect.top;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = `${Math.min(innerWidth - w - 8, Math.max(8, x + 14))}px`;
+  tip.style.top = `${Math.max(8, y - h - 12)}px`;
+}
+const hideTip = () => $('#vizTip').classList.add('hidden');
+
+/** Thanh chia phần mỏng (không in chữ — tên + số nằm ở chú thích). */
+function segBar(el, parts, label) {
+  const total = parts.reduce((n, p) => n + p.n, 0);
+  el.replaceChildren(...parts.filter(p => p.n > 0).map((p, i) => {
+    const s = document.createElement('span');
+    s.style.flex = String(p.n);
+    s.style.background = cssVar(p.v);
+    s.style.animationDelay = `${i * 80}ms`;
+    return s;
+  }));
+  el.setAttribute('aria-label', `${label}: ${parts.map(p => `${p.label} ${p.n}`).join(', ')} (tổng ${total})`);
+}
+
+/** Biểu đồ cột 14 ngày: 2 cột mỗi ngày (≤ 10px, đầu bo 4px, khe 2px), tooltip theo ngày, nhãn hôm nay. */
+function drawTrend(days) {
+  const wrap = $('#trend');
+  const max = Math.max(...days.map(d => Math.max(d.created, d.done)));
+  $('#trendTable').innerHTML = `<table><thead><tr><th>Ngày</th><th>Tạo mới</th><th>Hoàn thành</th></tr></thead><tbody>${
+    days.map(d => `<tr><td>${fmtDate(d.date)}</td><td>${d.created}</td><td>${d.done}</td></tr>`).join('')}</tbody></table>`;
+  if (!max) {
+    wrap.innerHTML = '<div class="cols-empty">Chưa có yêu cầu hỗ trợ nào trong 14 ngày qua.<br>Copy tin nhắn Zalo rồi bấm Ctrl+Shift+H để tạo nhanh.</div>';
+    return;
+  }
+  // vẽ đúng bề rộng thật (không kéo giãn SVG → chữ không méo)
+  const W = Math.max(280, Math.round(wrap.clientWidth || 560)), H = 200, top = 18, bottom = 24, left = 4, h = H - top - bottom;
+  const band = (W - left) / days.length, bw = Math.min(10, (band - 8) / 2);
+  const niceMax = max <= 4 ? max : Math.ceil(max / 2) * 2;
+  const y = v => top + h - (v / niceMax) * h;
+  const bar = (x, v, cls, i) => {
+    if (!v) return '';
+    const yy = y(v), hh = top + h - yy, r = Math.min(4, hh, bw / 2);
+    return `<path class="bar ${cls}" style="animation-delay:${i * 30}ms" d="M${x},${top + h} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${top + h} Z"/>`;
+  };
+  const todayKey = today();
+  const peak = days.reduce((b, d, i) => (d.done > days[b].done ? i : b), 0);
+  const svg = `<svg class="cols" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Số yêu cầu tạo mới và hoàn thành mỗi ngày trong 14 ngày qua">
+    <line class="grid" x1="0" x2="${W}" y1="${y(niceMax)}" y2="${y(niceMax)}"/>
+    <text class="tick" x="${W}" y="${y(niceMax) - 5}" text-anchor="end">${niceMax}</text>
+    <line class="grid" x1="0" x2="${W}" y1="${top + h}" y2="${top + h}"/>
+    ${days.map((d, i) => {
+      const x0 = left + i * band, cx = x0 + band / 2;
+      const isToday = d.date === todayKey;
+      const lbl = isToday ? 'Hôm nay' : (i % 2 === (days.length - 1) % 2 ? d.date.slice(8) : '');
+      return `<g class="day" tabindex="0" data-i="${i}" aria-label="${fmtDate(d.date)}: tạo mới ${d.created}, hoàn thành ${d.done}">
+        <rect class="hit" x="${x0 + 1}" y="${top - 6}" width="${band - 2}" height="${h + 6}" rx="4"/>
+        ${bar(cx - bw - 1, d.created, 'c-created', i)}${bar(cx + 1, d.done, 'c-done', i)}
+        ${i === peak && d.done && d.done !== niceMax ? `<text class="val" x="${cx + 1 + bw / 2}" y="${y(d.done) - 5}" text-anchor="middle">${d.done}</text>` : ''}
+        <text class="tick${isToday ? ' today' : ''}" x="${cx}" y="${H - 6}" text-anchor="middle">${lbl}</text>
+      </g>`;
+    }).join('')}
+  </svg>`;
+  wrap.innerHTML = svg;
+  drawTrend.last = days;
+  const tipFor = (e, g) => {
+    const d = days[Number(g.dataset.i)];
+    showTip(e, d.date === todayKey ? `Hôm nay, ${fmtDate(d.date)}` : fmtDate(d.date), [
+      { label: 'Tạo mới', value: d.created, color: '--viz-created' },
+      { label: 'Hoàn thành', value: d.done, color: '--viz-done' },
+    ]);
+  };
+  wrap.querySelectorAll('.day').forEach(g => {
+    g.addEventListener('pointermove', e => tipFor(e, g));
+    g.addEventListener('pointerleave', hideTip);
+    g.addEventListener('focus', e => tipFor(e, g));
+    g.addEventListener('blur', hideTip);
+  });
+}
+
+/** Sparkline 14 điểm (đường mờ, điểm cuối = hôm nay nhấn màu). */
+function spark(values) {
+  const max = Math.max(1, ...values), W = 120, H = 24;
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * W, H - 3 - (v / max) * (H - 6)]);
+  const [lx, ly] = pts[pts.length - 1];
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="M${pts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' L')}"/><circle cx="${lx}" cy="${ly}" r="3.5"/></svg>`;
+}
+
+function fmtHours(h) {
+  if (h == null) return '—';
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}<small>phút</small>`;
+  if (h < 48) return `${h.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}<small>giờ</small>`;
+  return `${Math.round(h / 24)}<small>ngày</small>`;
 }
 
 async function loadDashboard() {
-  const [s, st, open] = await Promise.all([api('/api/stats'), api('/api/status'), api('/api/tasks')]);
-  const kpi = (n, l, cls = '') => `<div class="stat ${cls}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  const [d, st, open] = await Promise.all([api('/api/dashboard'), api('/api/status'), api('/api/tasks')]);
+  const s = d.helpdesk, p = d.pm, m = d.meetings;
+
+  // 1. Ai đang xem + tuần này
+  const name = p.me || d.me.name;
+  $('#dName').textContent = name;
+  $('#dAvatar').textContent = name.split(/\s+/).pop().charAt(0).toUpperCase();
+  const mon = new Date(s.week.start + 'T00:00'), sun = new Date(mon); sun.setDate(sun.getDate() + 6);
+  const dm = x => `${x.getDate()}/${x.getMonth() + 1}`;
+  $('#dWeek').textContent = `tuần ${dm(mon)} – ${dm(sun)}`;
+  const line = [];
+  line.push(s.week.doneThisWeek ? `Tuần này bạn đã xong <b>${s.week.doneThisWeek}</b> yêu cầu hỗ trợ` : 'Tuần này bạn chưa đóng yêu cầu hỗ trợ nào');
+  if (p.total) line.push(`hoàn thành <b>${p.done}/${p.total}</b> task dự án được giao`);
+  line.push(m.today ? `hôm nay có <b>${m.today}</b> cuộc họp` : 'hôm nay không có lịch họp');
+  $('#dLine').innerHTML = line.join(' · ') + '.';
+
+  // 2. Con số dẫn đầu: tổng việc đang chờ = hỗ trợ đang mở + task dự án đang mở
+  countUp($('#dHeroN'), s.open + p.open);
+  const heroParts = [
+    { label: 'Hỗ trợ', n: s.open, v: '--viz-created' },
+    { label: 'Task dự án', n: p.open, v: '--viz-done' },
+  ];
+  segBar($('#dHeroBar'), heroParts, 'Việc đang chờ bạn');
+  $('#dHeroKey').innerHTML = heroParts.map(x => `<span><i style="background:${cssVar(x.v)}"></i>${x.label} <b>${x.n}</b></span>`).join('');
+
+  // 3. Cần chú ý (icon + chữ + số; không có gì thì một dòng bình yên)
+  const pmBlocked = p.byStatus['Vướng mắc'] || 0;
+  const attn = [
+    s.overdue && { cls: 'crit', icon: 'alert', text: 'yêu cầu quá hạn', n: s.overdue, go: 'tasks' },
+    p.overdue.length && { cls: 'crit', icon: 'alert', text: 'task dự án quá hạn', n: p.overdue.length, go: 'projects' },
+    pmBlocked && { cls: 'crit', icon: 'block', text: 'task đang vướng mắc', n: pmBlocked, go: 'projects' },
+    s.stale && { cls: 'warn', icon: 'clock', text: 'ticket đứng yên quá 1 giờ', n: s.stale, go: 'tasks' },
+    s.dueToday && { cls: 'warn', icon: 'clock', text: 'yêu cầu đến hạn hôm nay', n: s.dueToday, go: 'tasks' },
+    p.dueSoon.length && { cls: 'warn', icon: 'clock', text: 'task dự án đến hạn trong 3 ngày', n: p.dueSoon.length, go: 'projects' },
+    m.todayLeft && { cls: 'info', icon: 'cal', text: m.next ? `cuộc họp còn lại · tiếp theo ${m.next.start_at.slice(11, 16)}` : 'cuộc họp còn lại hôm nay', n: m.todayLeft, go: 'meetings' },
+    s.syncErrors && { cls: 'crit', icon: 'sync', text: 'việc lỗi đồng bộ easyhrm', n: s.syncErrors, go: 'tasks' },
+  ].filter(Boolean);
+  $('#dAttention').innerHTML = attn.length
+    ? attn.map(a => `<button type="button" class="a ${a.cls}" data-goto="${a.go}">${ICON[a.icon]}<b>${a.n}</b> ${esc(a.text)}</button>`).join('')
+    : `<span class="calm">${ICON.ok}Không có việc gì quá hạn hay vướng mắc. Tốt lắm!</span>`;
+
+  // 4. Chỉ số: tile = nhãn · số · so sánh/ghi chú (+ sparkline)
+  const diff = s.week.doneThisWeek - s.week.doneLastWeek;
+  const kpi = (l, n, d = '', extra = '') => `<div class="kpi"><span class="l">${l}</span><span class="n">${n}</span>${d}${extra}</div>`;
   $('#kpis').innerHTML =
-    kpi(s.open, 'Việc đang mở') +
-    kpi(s.byStatus.doing, 'Đang làm') +
-    kpi(s.overdue, 'Quá hạn', s.overdue ? 'bad' : '') +
-    kpi(s.dueToday, 'Hạn hôm nay', s.dueToday ? 'warn' : '') +
-    kpi(s.syncErrors, 'Lỗi đồng bộ', s.syncErrors ? 'bad' : '');
+    kpi('Hỗ trợ xong tuần này', s.week.doneThisWeek,
+      `<span class="d ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff === 0 ? 'bằng tuần trước' : `${diff > 0 ? '▲ +' : '▼ '}${diff} so với tuần trước`}</span>`,
+      spark(s.days.map(x => x.done))) +
+    kpi('Yêu cầu hỗ trợ đang mở', s.open,
+      `<span class="d">${s.byStatus.doing} đang làm · ${s.byStatus.waiting} chờ phản hồi</span>`) +
+    kpi('Task dự án đang làm', p.byStatus['Đang làm'] || 0,
+      `<span class="d">${p.byStatus['Chờ soát'] || 0} chờ soát · ${p.byStatus['Mới'] || 0} mới</span>`) +
+    kpi('Thời gian xử lý trung bình', fmtHours(s.avgResolveHours), '<span class="d">yêu cầu đã xong, 30 ngày qua</span>');
 
-  const max = Math.max(1, ...s.days.map(d => Math.max(d.created, d.done)));
-  $('#trend').parentElement.classList.add('trend-wrap');
-  $('#trend').innerHTML = s.days.map(d => `<div class="day" title="${fmtDate(d.date)}: tạo ${d.created}, xong ${d.done}">
-      <i class="c" style="height:${(d.created / max) * 100}%"></i><i class="d" style="height:${(d.done / max) * 100}%"></i>
-      <span>${d.date.slice(8)}</span></div>`).join('');
+  // 5. Task dự án của bạn: thanh chia theo trạng thái + danh sách theo dự án
+  const hasPm = p.open > 0;
+  $('#dPmBody').classList.toggle('hidden', !hasPm);
+  $('#dPmEmpty').classList.toggle('hidden', hasPm);
+  $('#dPmEmpty').innerHTML = p.me
+    ? '<b>Không còn task dự án nào đang mở</b>Mọi task được giao cho bạn đã hoàn thành.'
+    : '<b>Chưa đọc được task dự án</b>Mở tab Dự án để app lấy dữ liệu từ easyhrm.';
+  if (hasPm) {
+    const parts = PM_ORDER.map(o => ({ label: o.key, n: p.byStatus[o.key] || 0, v: o.v, cls: o.cls }));
+    segBar($('#dPmBar'), parts, 'Task dự án đang mở theo trạng thái');
+    $('#dPmLegend').innerHTML = parts.filter(x => x.n).map(x => `<li><i class="sw ${x.cls}"></i>${x.label}<b>${x.n}</b></li>`).join('');
+    const shown = p.projects.slice(0, 6);
+    $('#dPmProjNote').textContent = `· đã xong / được giao`;
+    $('#dPmProjects').innerHTML = shown.map((x, i) => `<li tabindex="0" data-cid="${x.customer_id}" title="${esc(x.name)}: còn ${x.open} task đang mở">
+        <span class="nm">${esc(x.name)}${x.blocked ? `<em>${x.blocked} vướng mắc</em>` : ''}</span>
+        <span class="meter" role="img" aria-label="Đã xong ${x.done} trên ${x.total}"><i style="width:${(x.done / x.total) * 100}%;animation-delay:${i * 60}ms"></i></span>
+        <span class="fig"><b>${x.done}</b>/${x.total}</span>
+      </li>`).join('')
+      + (p.projects.length > shown.length ? `<li class="more">và ${p.projects.length - shown.length} dự án khác còn task mở</li>` : '');
+  }
 
-  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v);
-  bars($('#byStatus'), Object.entries(STATUS).map(([k, v]) => ({ label: v, n: s.byStatus[k], color: css('--' + k) })));
-  bars($('#byPriority'), Object.entries(PRIO).map(([k, v]) => ({ label: v, n: s.byPriority[k] })));
-  bars($('#topCustomers'), s.topCustomers.map(c => ({ label: c.customer, n: c.n })));
+  // 6. Hỗ trợ 14 ngày qua
+  drawTrend(s.days);
 
-  const due = open.filter(t => t.status !== 'done' && t.due_date && t.due_date <= today());
-  $('#dueList').innerHTML = due.length
-    ? due.map(t => `<div class="it" data-id="${t.id}"><span>${esc(t.title)}</span><span class="d">${t.due_date < today() ? 'Quá hạn ' : 'Hôm nay '}${fmtDate(t.due_date)}</span></div>`).join('')
-    : '<div class="empty small-empty">Không có việc nào quá hạn. Tốt lắm!</div>';
+  // 7. Cần xử lý sớm: hỗ trợ quá hạn / hôm nay + task dự án quá hạn / sắp đến hạn
+  const due = open.filter(t => t.status !== 'done' && t.due_date && t.due_date <= today())
+    .map(t => ({ id: t.id, title: t.title, due: t.due_date, src: 'Hỗ trợ' }));
+  const pmDue = [...p.overdue, ...p.dueSoon].map(t => ({ cid: t.customer_id, title: t.title, due: t.due_date, src: t.project }));
+  const all = [...due, ...pmDue].sort((a, b) => a.due.localeCompare(b.due)).slice(0, 8);
+  $('#dueList').innerHTML = all.length
+    ? all.map(t => `<div class="it" ${t.id ? `data-id="${t.id}"` : `data-cid="${t.cid}"`}><span><span class="src">${esc(t.src)}</span>${esc(t.title)}</span>
+        <span class="d ${t.due < today() ? '' : 'soon'}">${t.due < today() ? 'Quá hạn ' : t.due === today() ? 'Hôm nay ' : 'Hạn '}${fmtDate(t.due)}</span></div>`).join('')
+    : '<div class="empty small-empty">Không có việc nào quá hạn hay sắp đến hạn. Tốt lắm!</div>';
+
+  // 8. Khách hàng nhiều việc mở nhất (một tông, lớn nhất trước)
+  const top = s.topCustomers;
+  const topMax = Math.max(1, ...top.map(c => c.n));
+  $('#topCustomers').innerHTML = top.length
+    ? top.map((c, i) => `<div class="row" title="${esc(c.customer)}: ${c.n} việc đang mở"><span class="nm">${esc(c.customer)}</span>
+        <span class="bar-line"><i style="width:calc((100% - 28px) * ${c.n / topMax});animation-delay:${i * 60}ms"></i><b>${c.n}</b></span></div>`).join('')
+    : '<div class="empty small-empty">Chưa có yêu cầu hỗ trợ nào đang mở.</div>';
+
   $('#cronInfo').textContent = `Lịch nhắc: ${describeCron(st.reminderCron)}`
     + (st.ui?.checkedAt ? ` · Kiểm tra giao diện easyhrm: ${st.ui.ok ? 'ổn' : 'có lỗi'} lúc ${new Date(st.ui.checkedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}` : '')
     + (st.ui?.fallback?.length ? ` (đang dùng cách đọc dự phòng: ${st.ui.fallback.join(', ')})` : '');
@@ -475,9 +674,20 @@ async function loadDashboard() {
     e.target.textContent = 'Đã chép';
   });
 }
-$('#dueList').addEventListener('click', e => {
-  const it = e.target.closest('.it');
-  if (it) openDetail(Number(it.dataset.id));
+// Đổi cỡ cửa sổ → vẽ lại biểu đồ theo bề rộng mới
+let trendResize;
+addEventListener("resize", () => { clearTimeout(trendResize); trendResize = setTimeout(() => { if (view === "dashboard" && drawTrend.last) drawTrend(drawTrend.last); }, 150); });
+const gotoView = v => document.querySelector(`.tab[data-view="${v}"]`)?.click();
+$('#view-dashboard').addEventListener('click', e => {
+  const go = e.target.closest('[data-goto]');
+  if (go) return gotoView(go.dataset.goto);
+  const it = e.target.closest('#dueList .it');
+  if (it?.dataset.id) return openDetail(Number(it.dataset.id));
+  const proj = e.target.closest('[data-cid]');
+  if (proj) { gotoView('projects'); window.openPmFromDashboard?.(Number(proj.dataset.cid)); }
+});
+$('#dPmProjects').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.cid) { e.preventDefault(); e.target.click(); }
 });
 $('#remindNow').addEventListener('click', async () => {
   const r = await api('/api/remind-now', { method: 'POST' });
@@ -495,6 +705,7 @@ $('#remindNow').addEventListener('click', async () => {
 let view = 'tasks';
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   view = t.dataset.view;
+  document.body.dataset.view = view;
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('hidden', v.id !== 'view-' + view));
   refresh();
