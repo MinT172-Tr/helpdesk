@@ -18,6 +18,7 @@ import * as pm from './pmdb.js';
 import { pmPull, pmPush, pmState } from './pm.js';
 import * as mt from './meetings.js';
 import * as files from './files.js';
+import { aiEnabled, extractTicket } from './ai.js';
 
 const PORT = Number(process.env.PORT || 5080);
 // Mặc định chỉ localhost. Đặt HOST=0.0.0.0 để đồng nghiệp trong mạng LAN dùng chung (nên đặt sau HTTPS).
@@ -55,7 +56,7 @@ const bigJson = express.json({ limit: '45mb' });
 // (chỉ khi đã đăng nhập — người lạ không gửi được body lớn)
 let bigInFlight = 0; // tối đa 2 lượt tải ảnh lớn cùng lúc (tránh cạn RAM)
 app.use((req, res, next) => {
-  const big = req.method === 'POST' && /^\/api\/tasks(\/\d+\/files)?$/.test(req.path);
+  const big = req.method === 'POST' && /^\/api\/(tasks(\/\d+\/files)?|ai\/ticket)$/.test(req.path);
   const token = big && readCookie(req, COOKIE);
   if (!(token && db.sessionUser(hashToken(token)))) return smallJson(req, res, next);
   if (bigInFlight >= 2) return res.status(429).json({ error: 'Đang tải ảnh khác, thử lại sau vài giây' });
@@ -340,6 +341,27 @@ app.post('/api/tasks/:id/notes', wrap((req, res) => {
 app.post('/api/sync', (req, res) => { enqueue(); res.json({ ok: true }); });
 app.post('/api/pull', (req, res) => { pullHelpdesk(uid(req)); res.json({ ok: true }); });
 // Kiểm tra lại giao diện easyhrm ngay (nút "Kiểm tra lại" trên app); tối đa 1 lần / 2 phút
+// AI (SDS-AI nội bộ): đọc tin nhắn / ảnh chụp đoạn chat → gợi ý tiêu đề, khách hàng, cấp độ, mô tả cho form
+const aiUse = new Map(); // userId → [thời điểm] trong 10 phút gần nhất
+let aiInFlight = 0;
+const IMG_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+app.post('/api/ai/ticket', wrap(async (req, res) => {
+  if (!aiEnabled()) return res.status(404).json({ error: 'Chưa bật AI (SDS_AI_KEY)' });
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 20000) : '';
+  const images = Array.isArray(req.body?.images) ? req.body.images : [];
+  if (images.length > 3 || images.some(u => typeof u !== 'string' || u.length > 8_000_000 || !IMG_DATA_URL.test(u))) {
+    return res.status(400).json({ error: 'Ảnh không hợp lệ (tối đa 3 ảnh PNG/JPEG/WebP/GIF)' });
+  }
+  if (!text && !images.length) return res.status(400).json({ error: 'Chưa có nội dung để đọc' });
+  const now = Date.now();
+  const used = (aiUse.get(uid(req)) || []).filter(t => now - t < 10 * 60_000);
+  if (used.length >= 40) return res.status(429).json({ error: 'Dùng AI quá nhiều trong 10 phút — thử lại sau' });
+  if (aiInFlight >= 3) return res.status(429).json({ error: 'AI đang bận — thử lại sau vài giây' });
+  aiUse.set(uid(req), [...used, now]);
+  aiInFlight++;
+  try { res.json(await extractTicket({ text, images })); } finally { aiInFlight--; }
+}));
+
 app.post('/api/easyhrm/check', (req, res) => {
   checkEasyhrm(activeUsers(), { minGap: 2 * 60_000 }).catch(() => {});
   res.json({ ok: true });
@@ -354,6 +376,7 @@ app.get('/api/status', (req, res) => res.json({
   reminderCron: process.env.REMINDER_CRON || DEFAULT_REMINDER_CRON,
   ...publicLink(),
   ui: uiStatus(),
+  ai: aiEnabled(),
   pull: {
     at: req.user.hd_pulled_at || null,
     error: db.getUser(uid(req))?.hd_error || null,

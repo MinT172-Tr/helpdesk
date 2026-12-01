@@ -42,6 +42,15 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
   Script chỉ gửi được tới server trên chính máy này, kèm khoá trong `data/local.key`; nội dung dùng 1 lần, hết hạn sau 10 phút.
 - **Đoán khách hàng:** MST trùng ticket cũ → tên khách hàng đã có / dự án easyhrm (không phân biệt dấu) → cụm "Công ty / Bệnh viện / BV …" trong tin.
 
+### AI đọc tin nhắn / ảnh chụp đoạn chat (SDS-AI nội bộ)
+- Bật bằng `SDS_AI_KEY` trong `.env` (key riêng từ RnD; xem `.env.example`). Máy chạy app cần mạng công ty / VPN tới `10.100.110.251`.
+- Model `SDS-AI/softdream` chạy trên máy chủ công ty, nên dữ liệu khách hàng không ra ngoài.
+- **Dán tin nhắn:** form được điền ngay theo quy tắc. Sau khoảng 3–5 giây, AI điền lại tiêu đề, khách hàng (khớp với danh sách đã có) và ưu tiên. Mô tả giữ nguyên tin gốc.
+- **Dán ảnh chụp đoạn chat khi form trống:** ảnh được đính kèm, rồi AI đọc ảnh (khoảng 5–8 giây) để điền tiêu đề, khách hàng, ưu tiên, cùng nội dung đọc được vào Mô tả. AI có thể đọc sai vài chữ, nên luôn đối chiếu với ảnh.
+- Nút **Đọc bằng AI**: đọc lại Mô tả và các ảnh đang đính kèm.
+- AI chỉ điền đè những ô bạn chưa sửa. App không bao giờ tự bấm Lưu.
+- Giới hạn 40 lượt / 10 phút cho mỗi người.
+
 ## Khi easyhrm đổi giao diện
 easyhrm (Blazor Server) không có API đọc ticket, nên app đọc và ghi bằng cách thao tác trang web. Để không bị hỏng khi easyhrm đổi giao diện:
 - **Đọc linh hoạt:** app dựa vào những thứ ít thay đổi, như mã thẻ `ABC-123`, tên cột "Yêu cầu mới / Đã tiếp nhận / Hoàn thành", nhãn cấp độ, nhãn ô… Khi class CSS đổi, app tự chuyển sang cách đọc dự phòng. Đã thử: xoá toàn bộ class trên trang, vẫn đọc đúng 31/31 thẻ.

@@ -139,6 +139,7 @@ $('#quickForm').addEventListener('paste', e => {
   if (!imgs.length) return; // dán chữ bình thường
   e.preventDefault();
   addPending(imgs);
+  aiOnPastedImages(imgs);
 });
 function dropZone(el, onFiles) {
   el.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); el.classList.add('drag'); } });
@@ -522,6 +523,7 @@ async function pollStatus() {
     pollStatus.wasRunning = st.running;
     renderPull(st);
     renderUiHealth(st.ui);
+    setAiAvailable(st.ai);
   } catch { /* server tắt hoặc chưa đăng nhập */ }
 }
 
@@ -833,6 +835,89 @@ async function fillCompose(text) {
   window.focus();
   f.scrollIntoView({ block: 'start', behavior: 'smooth' });
   (f.customer.value.trim() ? f.title : f.customer).focus();
+  aiFill({ text }); // có AI → đọc lại kỹ hơn, điền đè các ô bạn chưa sửa
+}
+
+// ---------- AI (SDS-AI nội bộ của công ty): đọc tin nhắn / ảnh chụp đoạn chat → điền form ----------
+let aiOn = false; // bật khi server có SDS_AI_KEY (cập nhật từ /api/status)
+let aiSeq = 0;
+function setAiAvailable(on) {
+  aiOn = !!on;
+  $('#aiFillBtn').classList.toggle('hidden', !aiOn);
+}
+
+/** Ảnh → data URL gửi cho AI: thu nhỏ cạnh dài về ≤ 1600px; ảnh nhỏ giữ PNG cho chữ nét. */
+async function imageToDataUrl(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  if (scale === 1 && file.size < 1_500_000 && /png|jpeg|webp/.test(file.type)) {
+    return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(file); });
+  }
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.88);
+}
+
+/** Tên khách AI đọc được → khớp danh sách đã có (theo MST, tên đầy đủ, phần tên riêng). */
+function matchCustomer(r) {
+  if (r.mst && mstCustomer.has(r.mst)) return { name: mstCustomer.get(r.mst), why: `theo MST ${r.mst}`, known: true };
+  if (!r.customer) return { name: '', why: '', known: false };
+  const full = fold(r.customer), core = coreName(r.customer);
+  const hit = customerKeys.find(k => k.key === full) || (core.length >= 5 && customerKeys.find(k => k.key === core));
+  if (hit) return { name: hit.name, why: 'khớp khách hàng đã có', known: true };
+  const g = guessCustomer(r.customer);
+  if (g.name && g.why === 'theo tên khách hàng đã có') return { name: g.name, why: 'khớp khách hàng đã có', known: true };
+  return { name: r.customer, why: 'AI đọc từ nội dung', known: false };
+}
+
+/**
+ * Gửi tin nhắn và/hoặc ảnh cho AI rồi điền form. Chỉ điền đè những ô bạn chưa sửa trong lúc AI đang đọc.
+ * Tin nhắn chữ: mô tả giữ nguyên tin gốc. Chỉ có ảnh: mô tả = nội dung AI đọc được từ ảnh.
+ */
+async function aiFill({ text = '', files = [] } = {}) {
+  if (!aiOn) return;
+  const f = $('#quickForm');
+  const btn = $('#aiFillBtn');
+  const seq = ++aiSeq;
+  const before = { title: f.title.value, customer: f.customer.value, description: f.description.value, priority: f.priority.value };
+  btn.disabled = true;
+  btn.textContent = 'AI đang đọc…';
+  quickInfo(files.length ? 'AI đang đọc ảnh…' : 'AI đang đọc tin nhắn…');
+  try {
+    const images = await Promise.all(files.slice(0, 3).map(imageToDataUrl));
+    const [r] = await Promise.all([api('/api/ai/ticket', { method: 'POST', body: { text, images } }), customerKeys.length ? null : loadCustomerList()]);
+    if (seq !== aiSeq) return; // đã có lượt đọc mới hơn
+    const same = k => f[k].value === before[k];
+    const c = matchCustomer(r);
+    // Khách đã đoán chắc chắn (MST / tên đã có) thì giữ, trừ khi AI cũng khớp được khách đã có
+    if (same('customer') && c.name && (c.known || !customerNames.includes(f.customer.value))) f.customer.value = c.name;
+    if (same('title') && r.title) f.title.value = stripCustomer(r.title, f.customer.value);
+    if (same('priority')) f.priority.value = r.priority;
+    if (same('description') && files.length && !text) {
+      const fromImg = ['[AI đọc từ ảnh — có thể sai vài chữ, đối chiếu ảnh đính kèm]', r.transcript || r.summary, r.mst && !(r.transcript || '').includes(r.mst) ? `MST: ${r.mst}` : '', r.contact ? `Liên hệ: ${r.contact}` : '']
+        .filter(Boolean).join('\n');
+      f.description.value = f.description.value.trim() ? `${f.description.value.trim()}\n\n${fromImg}` : fromImg;
+    }
+    updateTitlePreview();
+    quickInfo(`AI đã điền form (${(r.ms / 1000).toFixed(1)} giây)${f.customer.value ? (c.why ? ` — khách hàng ${c.why}` : '') : ' — chưa rõ khách hàng, nhập Khách hàng'}. Kiểm tra lại rồi bấm Lưu.`);
+  } catch (e) {
+    if (seq === aiSeq) quickInfo(`AI chưa đọc được: ${e.message}. Form vẫn điền theo cách thường.`, true);
+  } finally {
+    if (seq === aiSeq) { btn.disabled = false; btn.textContent = 'Đọc bằng AI'; }
+  }
+}
+$('#aiFillBtn').addEventListener('click', () => {
+  const f = $('#quickForm');
+  const text = f.description.value.trim();
+  const files = pendingImgs.map(p => p.file);
+  if (!text && !files.length) return quickInfo('Dán tin nhắn vào Mô tả hoặc dán ảnh chụp đoạn chat trước, rồi bấm Đọc bằng AI.', true);
+  aiFill({ text, files });
+});
+/** Dán ảnh khi form đang trống → coi là ảnh chụp đoạn chat, cho AI đọc luôn. */
+function aiOnPastedImages(imgs) {
+  const f = $('#quickForm');
+  if (aiOn && !f.title.value.trim() && !f.description.value.trim()) aiFill({ files: imgs });
 }
 
 // Trên mọi máy (không cần cài gì): đang ở app/tab Helpdesk Notes → Ctrl+Shift+H lấy nội dung clipboard
@@ -856,7 +941,12 @@ document.addEventListener('paste', e => {
   if (!imgs.length && !text.trim()) return;
   e.preventDefault();
   if (text.trim()) fillCompose(text);
-  if (imgs.length) { document.querySelector('.tab[data-view="tasks"]')?.click(); setDest('helpdesk'); addPending(imgs); }
+  if (imgs.length) {
+    document.querySelector('.tab[data-view="tasks"]')?.click();
+    setDest('helpdesk');
+    addPending(imgs);
+    if (!text.trim()) aiOnPastedImages(imgs);
+  }
 });
 
 // Nhận nội dung từ phím tắt trên máy chạy server (scripts/zalo-hotkey.ps1) ngay trong cửa sổ đang mở

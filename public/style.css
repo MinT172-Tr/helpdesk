@@ -265,6 +265,9 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .attach h4 { font-size: var(--fs-sm); }
 .attach.drag { border-color: var(--accent); background: var(--accent-soft); }
 .attach-row { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+.ai-btn { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.ai-btn:disabled { opacity: .7; cursor: progress; }
+.ai-btn.hidden { display: none; }
 .attach-btn { cursor: pointer; }
 .thumbs { display: flex; gap: var(--s2); flex-wrap: wrap; }
 .thumbs:empty { display: none; }
