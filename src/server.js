@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import * as db from './db.js';
-import { enqueue, syncState, refreshProjects, pullHelpdesk } from './sync.js';
+import { enqueue, syncState, refreshProjects, pullHelpdesk, syncHooks } from './sync.js';
+import { checkEasyhrm, onRecover, isChecking } from './uicheck.js';
+import { getHealth } from './uihealth.js';
 const HD_PULL_CRON = process.env.HD_PULL_CRON || '*/15 7-19 * * 1-6';
 import { startReminder, notify, DEFAULT_REMINDER_CRON } from './reminder.js';
 import { buildAlerts } from './alerts.js';
@@ -108,6 +110,32 @@ setInterval(() => { for (const m of [ipAttempts, userAttempts]) for (const k of 
 const ALLOWED_USERS = new Set(String(process.env.ALLOWED_USERS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
 const isAllowed = username => !ALLOWED_USERS.size || ALLOWED_USERS.has(String(username).toLowerCase());
 const activeUsers = () => db.listUsers().filter(u => isAllowed(u.username)); // job nền chỉ chạy cho người được phép
+
+// Giao diện easyhrm: đồng bộ lỗi → chạy bài tự kiểm tra (chỉ đọc). Lỗi phiên/mạng không phải do giao diện → bỏ qua.
+// Đang ổn: tối đa 1 lần/giờ; đang lỗi: 20 phút/lần (để tự chạy lại sớm khi easyhrm ổn).
+syncHooks.suspect = e => {
+  if (e && /hết hạn|Sai tài khoản|đăng nhập lại|không phản hồi|ENOTFOUND|ECONNRESET|net::ERR/i.test(e.message || '')) return;
+  checkEasyhrm(activeUsers(), { minGap: getHealth().ok ? 60 * 60_000 : 20 * 60_000 }).catch(() => {});
+};
+onRecover(() => {
+  enqueue();
+  pmPush();
+  for (const u of activeUsers()) { pullHelpdesk(u.id); pmPull(u.id); }
+});
+function uiStatus() {
+  const h = getHealth();
+  const week = Date.now() - 7 * 86400_000;
+  return {
+    ok: h.ok,
+    checking: isChecking(),
+    checkedAt: h.checkedAt,
+    failed: h.checks.filter(c => !c.ok).map(c => ({ name: c.name, detail: c.detail })),
+    fallback: [...new Set([
+      ...h.checks.filter(c => c.ok && c.fallback).map(c => c.name),
+      ...Object.entries(h.fallbacks || {}).filter(([, at]) => new Date(at).getTime() > week).map(([k]) => k),
+    ])],
+  };
+}
 
 app.post('/api/auth/login', wrap(async (req, res) => {
   const username = String(req.body.username || '').trim().slice(0, 100);
@@ -311,6 +339,11 @@ app.post('/api/tasks/:id/notes', wrap((req, res) => {
 
 app.post('/api/sync', (req, res) => { enqueue(); res.json({ ok: true }); });
 app.post('/api/pull', (req, res) => { pullHelpdesk(uid(req)); res.json({ ok: true }); });
+// Kiểm tra lại giao diện easyhrm ngay (nút "Kiểm tra lại" trên app); tối đa 1 lần / 2 phút
+app.post('/api/easyhrm/check', (req, res) => {
+  checkEasyhrm(activeUsers(), { minGap: 2 * 60_000 }).catch(() => {});
+  res.json({ ok: true });
+});
 app.get('/api/alerts', wrap((req, res) => res.json(buildAlerts(uid(req)))));
 app.get('/api/projects', (req, res) => res.json(db.userProjects(uid(req))));
 app.post('/api/projects/refresh', (req, res) => { refreshProjects(uid(req)); res.json({ ok: true }); });
@@ -320,6 +353,7 @@ app.get('/api/status', (req, res) => res.json({
   lastError: syncState.errors[uid(req)] || null,
   reminderCron: process.env.REMINDER_CRON || DEFAULT_REMINDER_CRON,
   ...publicLink(),
+  ui: uiStatus(),
   pull: {
     at: req.user.hd_pulled_at || null,
     error: db.getUser(uid(req))?.hd_error || null,
@@ -431,4 +465,7 @@ app.listen(PORT, HOST, () => {
   const hdStale = u => !u.hd_pulled_at || Date.now() - new Date(u.hd_pulled_at.replace(' ', 'T')).getTime() > 15 * 60_000;
   activeUsers().filter(hdStale).forEach(u => pullHelpdesk(u.id));
   console.log(`[sync] Lịch đọc ngược kanban hỗ trợ: ${HD_PULL_CRON}`);
+  // Kiểm tra giao diện easyhrm: 1 phút sau khi khởi động và 6:45 sáng (trước giờ làm), thứ 2 – thứ 7
+  setTimeout(() => checkEasyhrm(activeUsers(), { force: true }).catch(() => {}), 60_000);
+  cron.schedule('45 6 * * 1-6', () => checkEasyhrm(activeUsers(), { force: true }).catch(() => {}));
 });

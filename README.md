@@ -42,6 +42,21 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
   Script chỉ gửi được tới server trên chính máy này, kèm khoá trong `data/local.key`; nội dung dùng 1 lần, hết hạn sau 10 phút.
 - **Đoán khách hàng:** MST trùng ticket cũ → tên khách hàng đã có / dự án easyhrm (không phân biệt dấu) → cụm "Công ty / Bệnh viện / BV …" trong tin.
 
+## Khi easyhrm đổi giao diện
+easyhrm (Blazor Server) không có API đọc ticket, nên app đọc và ghi bằng cách thao tác trang web. Để không bị hỏng khi easyhrm đổi giao diện:
+- **Đọc linh hoạt:** app dựa vào những thứ ít thay đổi, như mã thẻ `ABC-123`, tên cột "Yêu cầu mới / Đã tiếp nhận / Hoàn thành", nhãn cấp độ, nhãn ô… Khi class CSS đổi, app tự chuyển sang cách đọc dự phòng. Đã thử: xoá toàn bộ class trên trang, vẫn đọc đúng 31/31 thẻ.
+- **Tự kiểm tra (chỉ đọc):** mở kanban, đọc thẻ, kiểm tra bộ lọc, mở chi tiết thẻ rồi Esc, mở form tạo rồi Huỷ, xem danh sách và bảng dự án.
+  - Chạy 1 phút sau khi khởi động, 6:45 sáng thứ 2 – thứ 7, và ngay khi đồng bộ gặp lỗi.
+  - Chạy tay: `npm run check-easyhrm`.
+- **An toàn dữ liệu:**
+  - Bước nào lỗi thì app tạm dừng đọc/ghi phần đó (hỗ trợ / dự án). Việc trong app giữ trạng thái chờ, không mất.
+  - Có thông báo Windows và băng cảnh báo trên app (nút "Kiểm tra lại").
+  - Đang lỗi thì cứ 20 phút kiểm tra lại. Khi đạt, app **tự đồng bộ lại**.
+- **Chống ghi sai:**
+  - Trước khi bấm Lưu tạo thẻ, app đọc lại form. Điền chưa đúng ô thì huỷ, không tạo thẻ.
+  - App không bao giờ ghi đè danh sách dự án hoặc bảng task bằng dữ liệu đọc thiếu.
+- **Sửa nhanh:** mỗi bước lỗi có ảnh chụp và HTML trong `data/diagnostics/`. Các chỗ cần chỉnh nằm ở `src/easyhrm.js` (phần kanban, form, `selfTest`) và `src/pm.js`.
+
 ## Cài như ứng dụng trên máy tính (PWA)
 Mở app bằng Chrome/Edge (localhost hoặc link public) → bấm nút **Cài app** trên thanh trên cùng (hoặc biểu tượng cài đặt ở thanh địa chỉ). App có cửa sổ riêng, biểu tượng trên Start menu/Desktop/taskbar.
 

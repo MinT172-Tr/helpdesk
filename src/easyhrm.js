@@ -6,6 +6,9 @@ import { chromium } from 'playwright';
 import { existsSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from './db.js';
+import { LayoutChanged, noteFallback, snapshot } from './uihealth.js';
+
+export { LayoutChanged };
 
 export const baseUrl = () => (process.env.EASYHRM_URL || 'https://hotro.easyhrm.vn').replace(/\/$/, '');
 const sessionFile = userId => join(dataDir, 'sessions', `${Number(userId)}.json`);
@@ -87,8 +90,30 @@ export async function gotoKanban(page, { userId, username, getPassword }) {
   await page.context().storageState({ path: sessionFile(userId) });
   // Chờ Blazor kết nối SignalR và render xong bảng kanban
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-  await page.locator('.kanban-column').first().waitFor({ state: 'visible', timeout: 20000 });
+  await waitKanbanReady(page);
   await page.waitForTimeout(800);
+}
+
+/**
+ * Kanban sẵn sàng khi có .kanban-column, hoặc (dự phòng nếu easyhrm đổi class) trang có đủ tên 3 cột và ít nhất 1 mã thẻ.
+ * Trang trống/lỗi máy chủ → lỗi thường (thử lại sau); có nội dung mà không nhận ra → LayoutChanged.
+ */
+async function waitKanbanReady(page) {
+  try {
+    await page.waitForFunction(cols => {
+      if (document.querySelector('.kanban-column')) return true;
+      const t = document.body?.innerText || '';
+      return cols.every(c => t.includes(c)) && /\b[A-Z][A-Z0-9]*-\d+\b/.test(t);
+    }, OPEN_COLUMNS.concat('Hoàn thành'), { timeout: 25000 });
+  } catch {
+    const text = await page.evaluate(() => document.body?.innerText || '').catch(() => '');
+    if (text.trim().length < 80 || /unhandled error|Bad Gateway|Service Unavailable/i.test(text)) {
+      throw new Error('easyhrm không phản hồi hoặc đang lỗi — sẽ thử lại');
+    }
+    await snapshot(page, 'mo-kanban');
+    throw new LayoutChanged('mở kanban', 'không nhận ra bảng kanban (cột Yêu cầu mới / Đã tiếp nhận / Hoàn thành)');
+  }
+  if (!(await page.locator('.kanban-column').count())) noteFallback('mở kanban');
 }
 
 // ---------------------------------------------------------------------------
@@ -103,24 +128,38 @@ export const STATUS_TO_REMOTE = { todo: 'Yêu cầu mới', doing: 'Đã tiếp 
 export const PRIORITY_TO_REMOTE = { low: 'Thấp', normal: 'Trung bình', high: 'Cao', urgent: 'Khẩn cấp' };
 const PRIORITY_FROM_REMOTE = Object.fromEntries(Object.entries(PRIORITY_TO_REMOTE).map(([k, v]) => [v, k]));
 const DONE_REMOTE = ['Hoàn thành', 'Đã đóng'];
+const OPEN_COLUMNS = ['Yêu cầu mới', 'Đã tiếp nhận'];
+export const KNOWN_COLUMNS = ['Yêu cầu mới', 'Đã tiếp nhận', 'Hoàn thành', 'Đã đóng'];
 const LOOKBACK_DAYS = 365;
 
 const cleanProject = s => s.replace(/^[^\p{L}\p{N}]+/u, '').trim(); // bỏ "📁 "
 const settle = page => page.waitForTimeout(1200);
 
-async function projectFilter(page) {
-  return page.locator('select').filter({ has: page.locator('option', { hasText: '📁' }) }).first();
+/** Locator đầu tiên có mặt trên trang (thử lần lượt: cách chính → các cách dự phòng). */
+async function firstPresent(...locators) {
+  for (const l of locators) if (await l.count().catch(() => 0)) return l.first();
+  return null;
 }
 
-/** Danh sách dự án người dùng được thấy (lấy từ bộ lọc Dự án). */
+/** Bộ lọc dự án: select có option "📁 …"; dự phòng: select có option "Tất cả dự án". Không có → null. */
+async function projectFilter(page) {
+  const opt = t => page.locator('select').filter({ has: page.locator('option', { hasText: t }) });
+  return firstPresent(opt('📁'), opt(/Tất cả dự án/i));
+}
+const searchBox = page => firstPresent(page.locator('input[type=search]'), page.getByPlaceholder(/tìm/i));
+
+/** Danh sách dự án người dùng được thấy (lấy từ bộ lọc Dự án). Không thấy bộ lọc → []. */
 export async function readProjects(page) {
   const sel = await projectFilter(page);
+  if (!sel) { noteFallback('bộ lọc dự án'); return []; }
   const opts = await sel.locator('option').allTextContents();
-  return opts.map(cleanProject).filter(Boolean);
+  return opts.map(cleanProject).filter(o => o && !/^Tất cả/i.test(o));
 }
 
 async function selectProjectFilter(page, project) {
+  if (!project) return false;
   const sel = await projectFilter(page);
+  if (!sel) return false;
   const opts = await sel.locator('option').allTextContents();
   const label = opts.find(o => cleanProject(o) === project);
   if (!label) return false;
@@ -130,7 +169,8 @@ async function selectProjectFilter(page, project) {
 }
 
 async function widenDateRange(page, days = LOOKBACK_DAYS) {
-  const from = page.locator('input[type=date]').first();
+  const from = await firstPresent(page.locator('input[type=date]'));
+  if (!from) { noteFallback('bộ lọc ngày'); return; } // không có ô ngày → đọc với khoảng mặc định của easyhrm
   const d = new Date(); d.setDate(d.getDate() - days);
   const want = d.toLocaleDateString('en-CA');
   if ((await from.inputValue()) !== want) {
@@ -141,20 +181,36 @@ async function widenDateRange(page, days = LOOKBACK_DAYS) {
 }
 
 async function searchTitle(page, text) {
-  const s = page.locator('input[type=search]').first();
+  const s = await searchBox(page);
+  if (!s) { if (text) noteFallback('ô tìm kiếm'); return; } // không lọc được → tìm bằng cách cuộn
   if ((await s.inputValue()) === text) return;
   await s.fill(text);
   await s.press('Enter');
   await settle(page);
 }
 
-const cardBadge = (page, code) => page.locator('.card .badge.font-monospace', { hasText: new RegExp(`^\\s*${code}\\s*$`) }).first();
+const CODE_SRC = '^[A-Z][A-Z0-9]*-\\d+$';
+
+/** Nhãn mã thẻ trên kanban (cách chính: .card .badge.font-monospace; dự phòng: phần tử có đúng chữ mã thẻ). */
+async function cardBadge(page, code) {
+  return firstPresent(
+    page.locator('.card .badge.font-monospace', { hasText: new RegExp(`^\\s*${code}\\s*$`) }),
+    page.getByText(code, { exact: true }),
+  );
+}
+
+const countCodes = page => page.evaluate(src => {
+  const re = new RegExp(src);
+  return [...document.querySelectorAll('body *')].filter(el => el.children.length === 0 && re.test((el.textContent || '').trim())).length;
+}, CODE_SRC);
 
 /** Cuộn các cột để tải thêm thẻ. Trả về true nếu có thêm thẻ. */
 async function loadMore(page) {
-  const before = await page.locator('.card .badge.font-monospace').count();
+  const before = await countCodes(page);
   await page.evaluate(() => {
-    for (const col of document.querySelectorAll('.kanban-column')) {
+    const cols = document.querySelectorAll('.kanban-column');
+    const roots = cols.length ? [...cols] : [document.body]; // dự phòng: cuộn mọi vùng cuộn được trên trang
+    for (const col of roots) {
       for (const el of [col, ...col.querySelectorAll('*')]) {
         if (el.scrollHeight > el.clientHeight + 10 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) el.scrollTop = el.scrollHeight;
       }
@@ -162,12 +218,21 @@ async function loadMore(page) {
     window.scrollTo(0, document.body.scrollHeight);
   });
   await page.waitForTimeout(1500);
-  return (await page.locator('.card .badge.font-monospace').count()) > before;
+  return (await countCodes(page)) > before;
 }
 
-/** Đọc mọi thẻ đang hiển thị trên kanban (cột, mã, tiêu đề, người xử lý, cấp độ, mô tả). */
-async function readCards(page, project) {
-  return page.evaluate(project => [...document.querySelectorAll('.kanban-column')].flatMap(col => {
+/**
+ * Chạy trong trình duyệt. Đọc thẻ trên kanban:
+ *  - 'primary' : theo class hiện tại của easyhrm (.kanban-column / .card / .badge.font-monospace)
+ *  - 'fallback': theo nội dung — mã thẻ dạng ABC-123, tên cột, nhãn cấp độ (vẫn chạy khi easyhrm đổi class/bố cục)
+ * mode 'auto' = primary, không ra thẻ nào thì fallback.
+ */
+function readCardsInPage({ project, mode, codeSrc, cols, prios }) {
+  const CODE = new RegExp(codeSrc);
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+
+  const primary = () => [...document.querySelectorAll('.kanban-column')].flatMap(col => {
     const column = (col.innerText || '').split('\n').map(s => s.trim()).find(Boolean) || '';
     return [...col.querySelectorAll('.card')].map(card => {
       const head = card.firstElementChild;
@@ -175,7 +240,7 @@ async function readCards(page, project) {
       if (!codeEl) return null;
       const code = codeEl.textContent.trim();
       const titleBox = codeEl.parentElement;
-      const title = (titleBox?.textContent || '').replace(code, '').replace(/\s+/g, ' ').trim();
+      const title = clean((titleBox?.textContent || '').replace(code, ''));
       const desc = card.children[1] && !card.children[1].querySelector('.badge') ? card.children[1].textContent.trim() : '';
       return {
         code, title, column, project,
@@ -183,24 +248,111 @@ async function readCards(page, project) {
         priority: card.querySelector('[title="Cấp độ"]')?.textContent.trim() || null,
         description: desc.replace(/\n{3,}/g, '\n\n').slice(0, 10000),
       };
-    }).filter(c => c && /^[A-Z][A-Z0-9]*-\d+$/.test(c.code));
-  }), project);
+    }).filter(c => c && CODE.test(c.code));
+  });
+
+  const fallback = () => {
+    const skip = el => el.closest('select,option,script,style,[role=dialog],dialog,.modal');
+    const codeEls = [...document.querySelectorAll('body *')]
+      .filter(el => el.children.length === 0 && CODE.test(clean(el.textContent)) && !skip(el) && visible(el));
+    const centerX = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+    // Tiêu đề cột: phần tử nhỏ nhất có chữ bắt đầu bằng tên cột (cho phép kèm số đếm).
+    // Mỗi tên cột chọn 1 ứng viên có nhiều mã thẻ nằm thẳng bên dưới nhất (loại chữ trạng thái trong thẻ, ô lọc…)
+    const headerOf = el => {
+      const t = clean(el.textContent);
+      return cols.find(c => t.startsWith(c) && t.length <= c.length + 12 && !/[A-Z]+-\d+/.test(t));
+    };
+    const cands = [...document.querySelectorAll('body *')]
+      .filter(el => !skip(el) && visible(el) && headerOf(el) && ![...el.children].some(ch => headerOf(ch)));
+    const codePos = codeEls.map(el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top }; });
+    const score = el => {
+      const r = el.getBoundingClientRect();
+      return codePos.filter(p => p.y > r.top && Math.abs(p.x - (r.left + r.width / 2)) < Math.max(r.width, 120)).length * 1e6 - r.top;
+    };
+    const headers = cols.map(name => cands.filter(el => headerOf(el) === name).sort((a, b) => score(b) - score(a))[0])
+      .filter(Boolean).map(el => ({ el, name: headerOf(el), x: centerX(el) }));
+    // Thẻ = phần tử tổ tiên lớn nhất chỉ chứa đúng 1 mã và không chứa tiêu đề cột
+    const hits = new Map();
+    for (const el of codeEls) for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) hits.set(a, (hits.get(a) || 0) + 1);
+    const cards = codeEls.map(el => {
+      let card = el;
+      for (let p = card.parentElement; p && p !== document.body && hits.get(p) === 1 && !headers.some(h => p.contains(h.el)); p = p.parentElement) card = p;
+      return { el, card };
+    });
+    const columnOf = card => {
+      for (let a = card.parentElement; a && a !== document.body; a = a.parentElement) {
+        const hs = headers.filter(h => a.contains(h.el));
+        if (hs.length === 1) return hs[0].name;
+        if (hs.length > 1) break;
+      }
+      // dự phòng: tiêu đề cột thẳng hàng theo chiều ngang
+      const x = centerX(card);
+      return headers.slice().sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0]?.name || '';
+    };
+    return cards.map(({ el, card }) => {
+      const code = clean(el.textContent);
+      const lines = (card.innerText || '').split('\n').map(clean).filter(Boolean);
+      const own = clean((el.parentElement?.textContent || '').replace(code, ''));
+      const title = (own && own.length < 400 ? own : '') || lines.map(l => clean(l.replace(code, '')))
+        .find(l => l.length >= 3 && !prios.includes(l) && !cols.includes(l) && !/^[\d\s/:.-]+$/.test(l)) || '';
+      return {
+        code, title, column: columnOf(card), project,
+        assignee: card.querySelector('[title^="Người xử lý"]')?.textContent.trim() || null,
+        priority: card.querySelector('[title="Cấp độ"]')?.textContent.trim() || lines.find(l => prios.includes(l)) || null,
+        description: '',
+      };
+    });
+  };
+
+  if (mode === 'fallback') return { strategy: 'fallback', cards: fallback() };
+  const p = primary();
+  if (p.length || mode === 'primary') return { strategy: 'primary', cards: p };
+  return { strategy: 'fallback', cards: fallback() };
+}
+
+/** Đọc mọi thẻ đang hiển thị trên kanban. Trả về { strategy, cards }. */
+export async function readCards(page, project = null, mode = 'auto') {
+  return page.evaluate(readCardsInPage, {
+    project, mode, codeSrc: CODE_SRC, cols: KNOWN_COLUMNS, prios: Object.values(PRIORITY_TO_REMOTE),
+  });
+}
+
+/** Như readCards nhưng chờ easyhrm render xong (số thẻ ổn định 2 lần liên tiếp; tối đa ~12 giây nếu chưa có thẻ). */
+async function readCardsSettled(page, project = null) {
+  let last = await readCards(page, project);
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(1000);
+    const now = await readCards(page, project);
+    if (now.cards.length && now.cards.length === last.cards.length) return now;
+    last = now;
+  }
+  return last;
 }
 
 /**
  * Quét kanban hỗ trợ để đồng bộ ngược: mọi dự án, thẻ tạo trong `days` ngày gần nhất.
  * Cột đang mở tải đủ; cột "Hoàn thành" chỉ tải thêm vài trang (đủ để bắt thẻ vừa hoàn thành).
+ * Không đọc được thẻ nào → LayoutChanged (không áp dụng gì vào app).
  */
 export async function scanHelpdesk(page, auth, { days = 90, extraPages = 2 } = {}) {
   await gotoKanban(page, auth);
   await widenDateRange(page, days);
   await searchTitle(page, '');
   const all = new Map();
-  for (const project of await readProjects(page)) {
+  let usedFallback = false;
+  const projects = await readProjects(page);
+  for (const project of projects.length ? projects : [null]) {
     await selectProjectFilter(page, project);
     for (let i = 0; i < extraPages; i++) if (!(await loadMore(page))) break;
-    for (const c of await readCards(page, project)) if (!all.has(c.code)) all.set(c.code, c);
+    const r = await readCardsSettled(page, project);
+    if (r.strategy === 'fallback' && r.cards.length) usedFallback = true;
+    for (const c of r.cards) if (!all.has(c.code)) all.set(c.code, c);
   }
+  if (!all.size) {
+    await snapshot(page, 'doc-the');
+    throw new LayoutChanged('đọc thẻ', 'không đọc được thẻ nào trên kanban');
+  }
+  if (usedFallback) noteFallback('đọc thẻ');
   return [...all.values()];
 }
 
@@ -208,14 +360,15 @@ export async function scanHelpdesk(page, auth, { days = 90, extraPages = 2 } = {
 async function findCard(page, code, { titleHint, project } = {}) {
   await widenDateRange(page);
   const projects = await readProjects(page);
-  const order = project && projects.includes(project) ? [project, ...projects.filter(p => p !== project)] : projects;
+  const order = !projects.length ? [null]
+    : project && projects.includes(project) ? [project, ...projects.filter(p => p !== project)] : projects;
   for (const p of order) {
     await selectProjectFilter(page, p);
     for (const q of titleHint ? [titleHint, ''] : ['']) {
       await searchTitle(page, q);
       for (let i = 0; i < 15; i++) {
-        const badge = cardBadge(page, code);
-        if (await badge.count()) return badge;
+        const badge = await cardBadge(page, code);
+        if (badge) return badge;
         if (!(await loadMore(page))) break;
       }
     }
@@ -228,9 +381,22 @@ async function openCard(page, code, hints) {
   if (!badge) throw new Error(`Không tìm thấy thẻ ${code} trên kanban`);
   await badge.scrollIntoViewIfNeeded();
   await badge.click();
-  await page.getByText('Chi tiết yêu cầu').first().waitFor({ state: 'visible' });
+  try {
+    await page.getByText('Chi tiết yêu cầu').first().waitFor({ state: 'visible' });
+  } catch {
+    await snapshot(page, 'chi-tiet-the');
+    throw new LayoutChanged('mở chi tiết thẻ', 'bấm mã thẻ nhưng không thấy khung "Chi tiết yêu cầu"');
+  }
   await page.getByText(code, { exact: true }).last().waitFor();
   await settle(page);
+  // Ô Trạng thái và Cấp độ phải tìm được trước khi đọc/ghi
+  for (const [name, sel] of [['Trạng thái', drawerStatus(page)], ['Cấp độ', drawerPriority(page)]]) {
+    if (!(await sel.count())) {
+      await snapshot(page, 'chi-tiet-the');
+      await closeDrawer(page);
+      throw new LayoutChanged('mở chi tiết thẻ', `không thấy ô ${name}`);
+    }
+  }
 }
 
 const drawerStatus = page => page.locator('select:visible').filter({ has: page.locator('option', { hasText: 'Đã đóng' }) }).first();
@@ -305,27 +471,80 @@ async function attachToDrawer(page, files) {
   throw new Error('Chưa đính kèm được ảnh lên thẻ (easyhrm chưa nhận file) — sẽ thử lại');
 }
 
+/**
+ * Mở form "Tạo yêu cầu mới". Các ô tìm theo nhãn / chữ gợi ý / nội dung trước, theo vị trí sau cùng.
+ * Thiếu ô bắt buộc → đóng form, LayoutChanged. Trả về { modal, f }.
+ */
+export async function openCreateForm(page) {
+  const btn = await firstPresent(page.getByRole('button', { name: /Thêm yêu cầu/ }), page.getByText(/^\s*\+?\s*Thêm yêu cầu\s*$/));
+  if (!btn) {
+    await snapshot(page, 'nut-them-yeu-cau');
+    throw new LayoutChanged('form tạo yêu cầu', 'không thấy nút "Thêm yêu cầu"');
+  }
+  await btn.click();
+  const modal = page.locator('.helpdesk-modal, .modal, [role=dialog], dialog').filter({ hasText: 'Tạo yêu cầu mới' }).last();
+  try {
+    // easyhrm đang bận render có thể bỏ lỡ cú bấm → bấm lại 1 lần
+    await modal.waitFor({ state: 'visible', timeout: 8000 }).catch(async () => { await btn.click(); await modal.waitFor({ state: 'visible', timeout: 12000 }); });
+  } catch {
+    await snapshot(page, 'form-tao');
+    await page.keyboard.press('Escape').catch(() => {});
+    throw new LayoutChanged('form tạo yêu cầu', 'không thấy form "Tạo yêu cầu mới"');
+  }
+  const f = {
+    title: await firstPresent(modal.getByLabel(/Tiêu đề/i), modal.getByPlaceholder(/tiêu đề/i), modal.locator('input[type=text]')),
+    priority: await firstPresent(modal.locator('select').filter({ has: page.locator('option', { hasText: 'Khẩn cấp' }) })),
+    description: await firstPresent(modal.getByLabel(/Mô tả/i), modal.getByPlaceholder(/mô tả/i), modal.locator('textarea')),
+    save: await firstPresent(modal.getByRole('button', { name: 'Lưu', exact: true }), modal.getByRole('button', { name: /^\s*(Lưu|Tạo)/ })),
+    file: await firstPresent(modal.locator('input[type=file]')),
+  };
+  const missing = Object.entries({ title: 'Tiêu đề', priority: 'Cấp độ', description: 'Mô tả', save: 'nút Lưu' }).filter(([k]) => !f[k]).map(([, v]) => v);
+  if (missing.length) {
+    await snapshot(page, 'form-tao');
+    await closeForm(page, modal);
+    throw new LayoutChanged('form tạo yêu cầu', `không thấy ô ${missing.join(', ')}`);
+  }
+  return { modal, f };
+}
+
+/** Đóng form mà không lưu (Huỷ / Đóng, không có thì Esc). */
+export async function closeForm(page, modal) {
+  const cancel = await firstPresent(modal.getByRole('button', { name: /^\s*(Huỷ|Hủy|Đóng)\s*$/ }));
+  if (cancel) await cancel.click().catch(() => {}); else await page.keyboard.press('Escape').catch(() => {});
+  await modal.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+}
+
 async function createCard(page, task, onSubmitted) {
   const title = remoteTitle(task);
   const files = task.files || [];
-  await page.getByRole('button', { name: /Thêm yêu cầu/ }).click();
-  const modal = page.locator('.helpdesk-modal').filter({ hasText: 'Tạo yêu cầu mới' }).first();
-  await modal.waitFor({ state: 'visible' });
-  await modal.locator('input[type=text]').first().fill(title);
+  const { modal, f } = await openCreateForm(page);
+  await f.title.fill(title);
+  let projSel = null;
   if (task.project) {
-    const projSel = modal.locator('select').first();
-    const opts = await projSel.locator('option').allTextContents();
+    projSel = await firstPresent(modal.locator('select').filter({ has: page.locator('option', { hasText: task.project }) }));
+    const opts = projSel ? await projSel.locator('option').allTextContents() : [];
     const label = opts.find(o => cleanProject(o) === task.project);
-    if (!label) throw new Error(`Không có dự án "${task.project}" trên easyhrm`);
+    if (!label) { await closeForm(page, modal); throw new Error(`Không có dự án "${task.project}" trên easyhrm`); }
     await projSel.selectOption({ label });
   }
-  await modal.locator('select').filter({ has: page.locator('option', { hasText: 'Khẩn cấp' }) }).selectOption({ label: PRIORITY_TO_REMOTE[task.priority] });
+  await f.priority.selectOption({ label: PRIORITY_TO_REMOTE[task.priority] });
   const desc = remoteDescription(task);
-  if (desc) await modal.locator('textarea').first().fill(desc);
-  if (files.length) await putFiles(modal, modal.locator('input[type=file]').first(), files);
-  await modal.getByRole('button', { name: 'Lưu', exact: true }).click();
+  if (desc) await f.description.fill(desc);
+  // Đọc lại form trước khi Lưu: nếu easyhrm đổi bố cục khiến điền nhầm ô thì huỷ, không tạo thẻ sai
+  const wrong = [];
+  if ((await f.title.inputValue()).trim() !== title) wrong.push('tiêu đề');
+  if ((await selectedText(f.priority)) !== PRIORITY_TO_REMOTE[task.priority]) wrong.push('cấp độ');
+  if (projSel && cleanProject((await selectedText(projSel)) || '') !== task.project) wrong.push('dự án');
+  if (desc && (await f.description.inputValue()).trim() !== desc.trim()) wrong.push('mô tả');
+  if (wrong.length) {
+    await snapshot(page, 'form-tao-sai');
+    await closeForm(page, modal);
+    throw new LayoutChanged('form tạo yêu cầu', `điền chưa đúng ô ${wrong.join(', ')} — đã huỷ, chưa tạo thẻ`);
+  }
+  if (files.length && f.file) await putFiles(modal, f.file, files);
+  await f.save.click();
   // Đánh dấu "đã tạo" (và ảnh đã gửi) ngay khi bấm Lưu: nếu bước sau lỗi, lần thử lại không tạo trùng / gửi trùng ảnh
-  await onSubmitted?.(title, files.map(f => f.id));
+  await onSubmitted?.(title, f.file ? files.map(x => x.id) : []);
   try {
     await modal.waitFor({ state: 'hidden', timeout: 20000 });
   } catch {
@@ -335,17 +554,14 @@ async function createCard(page, task, onSubmitted) {
   await settle(page);
 }
 
-/** Tìm mã thẻ vừa tạo: thẻ mới nhất có đúng tiêu đề, trong cột Yêu cầu mới/bất kỳ. */
+/** Tìm mã thẻ vừa tạo: thẻ mới nhất có đúng tiêu đề. */
 async function findCreatedCode(page, task) {
   await widenDateRange(page);
   if (task.project) await selectProjectFilter(page, task.project);
   const want = (task.remote_title || remoteTitle(task)).replace(/\s+/g, ' ').trim();
   await searchTitle(page, want);
-  const codes = await page.evaluate(w => [...document.querySelectorAll('.card')].map(card => {
-    const badge = card.querySelector('.badge.font-monospace');
-    const text = card.firstElementChild?.innerText.replace(/\s+/g, ' ').trim() || '';
-    return badge && text.includes(w) ? badge.textContent.trim() : null;
-  }).filter(Boolean), want);
+  const { cards } = await readCards(page, task.project);
+  const codes = cards.filter(c => c.title.includes(want)).map(c => c.code);
   codes.sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
   return codes[0] || null;
 }
@@ -395,4 +611,118 @@ export async function pushTask(page, task, auth, hooks = {}) {
   if (!alreadyDone) await setSelect(page, drawerStatus(page), wantStatus);
   await closeDrawer(page);
   return { ref, remoteTitle: remote.title, pull };
+}
+
+// ---------------------------------------------------------------------------
+// Tự kiểm tra giao diện easyhrm (CHỈ ĐỌC: mở thẻ rồi Esc, mở form tạo rồi Huỷ — không lưu gì).
+// Mỗi bước: { name, area, ok, detail, fallback, shot }. area 'helpdesk' | 'pm': bước lỗi → tạm dừng ghi khu vực đó.
+// Lỗi không phải do giao diện (mạng, phiên hết hạn) ở bước đầu → ném lỗi (không kết luận được).
+// ---------------------------------------------------------------------------
+export const PM_TABLE_HEADERS = ['Khách hàng', 'Giải pháp', 'Người phụ trách', 'Trạng thái', 'Tiến độ', 'Thời gian dự án']; // pm.js đọc theo đúng thứ tự cột này
+
+export async function selfTest(page, auth) {
+  const checks = [];
+  const step = async (name, area, fn) => {
+    try {
+      const r = await fn();
+      checks.push({ name, area, ok: true, detail: r?.detail || null, fallback: !!r?.fallback });
+      return r || {};
+    } catch (e) {
+      const shot = await snapshot(page, 'kiem-tra-' + name);
+      checks.push({ name, area, ok: false, detail: String(e.message || e).split('\n')[0].slice(0, 300), shot });
+      return null;
+    }
+  };
+
+  try {
+    await gotoKanban(page, auth);
+    checks.push({ name: 'Mở kanban hỗ trợ', area: 'helpdesk', ok: true });
+  } catch (e) {
+    if (!(e instanceof LayoutChanged)) throw e;
+    checks.push({ name: 'Mở kanban hỗ trợ', area: 'helpdesk', ok: false, detail: e.message });
+  }
+
+  if (checks[0].ok) {
+    await step('Cột trạng thái', 'helpdesk', async () => {
+      const missing = await page.evaluate(cols => cols.filter(c => !document.body.innerText.includes(c)), OPEN_COLUMNS.concat('Hoàn thành'));
+      if (missing.length) throw new LayoutChanged('cột trạng thái', `không thấy cột ${missing.join(', ')}`);
+    });
+    const filters = await step('Bộ lọc dự án / ngày / tìm kiếm', 'helpdesk', async () => {
+      const lacking = [];
+      if (!(await projectFilter(page))) lacking.push('dự án');
+      if (!(await page.locator('input[type=date]').count())) lacking.push('ngày');
+      if (!(await searchBox(page))) lacking.push('tìm kiếm');
+      // Thiếu bộ lọc vẫn đọc/ghi được (chậm hơn) → không chặn, chỉ cảnh báo
+      return lacking.length ? { fallback: true, detail: `không thấy bộ lọc ${lacking.join(', ')} — dùng cách dự phòng` } : null;
+    });
+    const read = await step('Đọc thẻ', 'helpdesk', async () => {
+      await widenDateRange(page, 30);
+      let r = await readCardsSettled(page);
+      if (!r.cards.length && (await loadMore(page))) r = await readCardsSettled(page);
+      if (!r.cards.length) throw new LayoutChanged('đọc thẻ', 'không đọc được thẻ nào');
+      const odd = [...new Set(r.cards.map(c => c.column).filter(c => !KNOWN_COLUMNS.includes(c)))];
+      if (odd.length) throw new LayoutChanged('đọc thẻ', `không nhận ra cột: ${odd.slice(0, 3).join(', ')}`);
+      if (r.cards.every(c => !c.title)) throw new LayoutChanged('đọc thẻ', 'đọc được mã nhưng không đọc được tiêu đề');
+      return {
+        fallback: r.strategy === 'fallback',
+        detail: `${r.cards.length} thẻ${r.strategy === 'fallback' ? ' (cách đọc dự phòng)' : ''}`,
+        sample: r.cards.find(c => OPEN_COLUMNS.includes(c.column)) || r.cards[0],
+      };
+    });
+    if (read?.sample) {
+      await step('Chi tiết thẻ (trạng thái, cấp độ)', 'helpdesk', async () => {
+        await openCard(page, read.sample.code, { titleHint: read.sample.title, project: read.sample.project });
+        const opts = async sel => (await sel.locator('option').allTextContents()).map(s => s.trim());
+        const st = await opts(drawerStatus(page));
+        const pr = await opts(drawerPriority(page));
+        await closeDrawer(page);
+        const lack = [...new Set(Object.values(STATUS_TO_REMOTE)), 'Đã đóng'].filter(x => !st.includes(x))
+          .concat(Object.values(PRIORITY_TO_REMOTE).filter(x => !pr.includes(x)));
+        if (lack.length) throw new LayoutChanged('chi tiết thẻ', `thiếu lựa chọn ${lack.join(', ')}`);
+        return { detail: read.sample.code };
+      });
+      if (await page.getByText('Chi tiết yêu cầu').first().isVisible().catch(() => false)) await gotoKanban(page, auth);
+    }
+    await step('Form tạo yêu cầu', 'helpdesk', async () => {
+      const { modal, f } = await openCreateForm(page);
+      const pr = (await f.priority.locator('option').allTextContents()).map(s => s.trim());
+      await closeForm(page, modal);
+      const lack = Object.values(PRIORITY_TO_REMOTE).filter(x => !pr.includes(x));
+      if (lack.length) throw new LayoutChanged('form tạo yêu cầu', `ô Cấp độ thiếu ${lack.join(', ')}`);
+    });
+    void filters;
+  }
+
+  await step('Danh sách dự án (Quản trị dự án)', 'pm', async () => {
+    await page.goto(`${baseUrl()}/customer-kanban`, { waitUntil: 'domcontentloaded' });
+    try { await page.locator('table tbody tr').first().waitFor({ timeout: 25000 }); }
+    catch { throw new LayoutChanged('danh sách dự án', 'không thấy bảng dự án'); }
+    const { heads, ids } = await page.evaluate(() => ({
+      heads: [...document.querySelectorAll('table thead th')].map(th => th.innerText.replace(/\s+/g, ' ').trim()),
+      ids: [...document.querySelectorAll('table tbody tr')].map(tr => Number(((tr.querySelector('td')?.innerText || '').match(/#(\d+)/) || [])[1])).filter(Boolean),
+    }));
+    const lack = PM_TABLE_HEADERS.filter((h, i) => !(heads[i] || '').startsWith(h));
+    if (lack.length) throw new LayoutChanged('danh sách dự án', `cột bảng đã đổi (mong đợi ${PM_TABLE_HEADERS.join(' | ')}; thấy ${heads.join(' | ')})`);
+    if (!ids.length) throw new LayoutChanged('danh sách dự án', 'không đọc được mã dự án #id');
+    return { detail: `${ids.length} dự án trang đầu`, ids };
+  }).then(async r => {
+    if (!r?.ids) return;
+    await step('Bảng công việc dự án', 'pm', async () => {
+      for (const id of r.ids.slice(0, 5)) { // tìm 1 dự án có task để đối chiếu
+        await page.goto(`${baseUrl()}/customer/${id}/kanban`, { waitUntil: 'domcontentloaded' });
+        try { await page.locator('.kanban-column').first().or(page.getByText('chưa có board Kanban')).first().waitFor({ timeout: 25000 }); }
+        catch { throw new LayoutChanged('bảng công việc dự án', `không nhận ra bảng của dự án #${id}`); }
+        await page.waitForTimeout(1200);
+        const { shown, read } = await page.evaluate(() => ({
+          shown: [...document.querySelectorAll('body *')].filter(el => el.children.length === 0 && /^#\d+$/.test((el.textContent || '').trim())).length,
+          read: document.querySelectorAll('.kanban-column .task-card .badge.font-monospace').length,
+        }));
+        if (!shown) continue;
+        if (read < shown) throw new LayoutChanged('bảng công việc dự án', `dự án #${id}: thấy ${shown} task, đọc được ${read}`);
+        return { detail: `dự án #${id}: ${read} task` };
+      }
+      return { detail: 'các dự án đầu chưa có task để đối chiếu' };
+    });
+  });
+  return checks;
 }

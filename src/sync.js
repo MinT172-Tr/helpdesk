@@ -4,6 +4,11 @@ import notifier from 'node-notifier';
 import { launch, openUserPage, gotoKanban, readProjects, pushTask, scanHelpdesk } from './easyhrm.js';
 import { decrypt } from './secret.js';
 import { unsyncedFiles, markFilesSynced } from './files.js';
+import { canWrite } from './uihealth.js';
+
+export const PAUSED_MSG = 'Tạm dừng đồng bộ: giao diện easyhrm vừa thay đổi — việc vẫn lưu trong app, sẽ tự đồng bộ khi ổn';
+/** server.js gán: chạy kiểm tra giao diện easyhrm khi đồng bộ gặp lỗi (có giãn cách). */
+export const syncHooks = { suspect: () => {} };
 
 let running = false;
 let again = false;
@@ -41,6 +46,7 @@ async function pullUser(page, user, auth) {
     }
   } catch (e) {
     db.setPullError(user.id, String(e.message || e).split('\n')[0].slice(0, 300));
+    syncHooks.suspect(e);
   }
 }
 
@@ -83,6 +89,7 @@ async function syncUser(browser, userId, ids) {
         const msg = String(e.message || e).split('\n')[0].slice(0, 300);
         db.setSync(id, { sync_status: 'error', sync_error: msg });
         syncState.errors[userId] = msg;
+        syncHooks.suspect(e);
       }
     }
     // Đọc ngược sau khi đã đẩy xong thay đổi của app (để không ghi đè việc người dùng vừa sửa)
@@ -94,6 +101,7 @@ async function syncUser(browser, userId, ids) {
     const msg = String(e.message || e).split('\n')[0].slice(0, 300);
     syncState.errors[userId] = msg;
     for (const id of ids) db.setSync(id, { sync_status: 'error', sync_error: msg });
+    syncHooks.suspect(e);
   } finally {
     await page.context().close().catch(() => {});
   }
@@ -107,6 +115,17 @@ async function run() {
       again = false;
       const byUser = db.pendingSyncByUser();
       for (const uid of [...projectRefresh, ...pullQueue]) if (!byUser.has(uid)) byUser.set(uid, []);
+      // Giao diện easyhrm vừa đổi → không đọc/ghi (tránh ghi sai); việc giữ trạng thái chờ, tự chạy lại khi kiểm tra đạt
+      if (byUser.size && !canWrite('helpdesk')) {
+        for (const [uid, ids] of byUser) {
+          for (const id of ids) db.setSync(id, { sync_status: 'pending', sync_error: PAUSED_MSG });
+          syncState.errors[uid] = PAUSED_MSG;
+        }
+        projectRefresh.clear();
+        pullQueue.clear();
+        syncHooks.suspect();
+        break;
+      }
       if (!byUser.size) break;
       browser ??= await launch();
       for (const [userId, ids] of byUser) await syncUser(browser, userId, ids);

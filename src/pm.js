@@ -4,8 +4,9 @@
 //   "+ Thêm công việc" (trong cột) → modal "Thêm thẻ mới": Tên thẻ, Người được giao, "Tạo thẻ"
 import * as db from './db.js';
 import * as pm from './pmdb.js';
-import { launch, openUserPage, gotoKanban, baseUrl } from './easyhrm.js';
-import { authOf } from './sync.js';
+import { launch, openUserPage, gotoKanban, baseUrl, openCreateForm, closeForm } from './easyhrm.js';
+import { authOf, syncHooks, PAUSED_MSG } from './sync.js';
+import { canWrite, LayoutChanged, snapshot } from './uihealth.js';
 
 export const pmState = { running: false, progress: null, lastRun: null };
 const pullQueue = new Set();
@@ -121,22 +122,21 @@ async function readGantt(page, customerId) {
 /** Tên hiển thị của người dùng: lấy từ ô "Người phụ trách" mặc định trong form tạo yêu cầu hỗ trợ (mở rồi Huỷ). */
 async function readDisplayName(page, auth) {
   await gotoKanban(page, auth);
-  await page.getByRole('button', { name: /Thêm yêu cầu/ }).click();
-  const modal = page.locator('.helpdesk-modal').filter({ hasText: 'Tạo yêu cầu mới' }).first();
-  await modal.waitFor({ state: 'visible' });
+  const { modal } = await openCreateForm(page);
   const sel = modal.locator('select').filter({ has: page.locator('option', { hasText: 'Chọn nhân viên' }) }).first();
   let name = null;
   for (let i = 0; i < 10 && (!name || /Chọn/.test(name)); i++) {
     await page.waitForTimeout(500);
-    name = await sel.evaluate(s => s.options[s.selectedIndex]?.text.trim());
+    name = await sel.evaluate(s => s.options[s.selectedIndex]?.text.trim()).catch(() => null);
   }
-  await modal.getByRole('button', { name: 'Huỷ' }).click().catch(() => {});
+  await closeForm(page, modal);
   return name && !/Chọn/.test(name) ? name : null;
 }
 
 async function pullUser(browser, userId) {
   const user = db.getUser(userId);
   if (!user) return;
+  if (!canWrite('pm')) return pm.setPulled(userId, PAUSED_MSG); // giao diện đổi → không đọc (tránh lưu dữ liệu sai)
   const auth = authOf(user);
   const page = await openUserPage(browser, userId);
   try {
@@ -146,24 +146,39 @@ async function pullUser(browser, userId) {
       if (name) pm.setDisplayName(userId, name);
     }
     const projects = await readProjectList(page);
+    if (!projects.length) { // không bao giờ ghi đè danh sách dự án bằng danh sách rỗng
+      await snapshot(page, 'ds-du-an');
+      throw new LayoutChanged('danh sách dự án', 'không đọc được dự án nào');
+    }
     pm.saveProjectList(userId, projects);
     let i = 0;
     for (const p of projects) {
       pmState.progress = `${++i}/${projects.length}`;
       try {
         await openBoard(page, p.customer_id);
-        pm.saveBoard(userId, p.customer_id, await readBoard(page));
+        const board = await readBoard(page);
+        // Trên trang có mã task (#123) mà đọc thiếu → giao diện đã đổi: không lưu (tránh xoá nhầm task trong app)
+        const shown = await page.evaluate(() => [...document.querySelectorAll('body *')]
+          .filter(el => el.children.length === 0 && /^#\d+$/.test((el.textContent || '').trim())).length);
+        const read = board.phases.reduce((n, ph) => n + ph.tasks.length, 0);
+        if (read < shown) {
+          await snapshot(page, 'bang-du-an');
+          throw new LayoutChanged('bảng công việc dự án', `thấy ${shown} task nhưng chỉ đọc được ${read}`);
+        }
+        pm.saveBoard(userId, p.customer_id, board);
         // Dự án đang chạy: đọc thêm Gantt để lấy hạn riêng của task (cho cảnh báo sắp hết hạn)
         if (!/Hoàn thành|Tạm dừng|Đã hủy|Chưa khởi tạo/.test(p.status || '')) {
           pm.saveTaskSchedule(userId, p.customer_id, await readGantt(page, p.customer_id).catch(() => []));
         }
       } catch (e) {
         console.warn(`[pm] bỏ qua dự án #${p.customer_id}: ${e.message.split('\n')[0]}`);
+        if (e instanceof LayoutChanged) throw e;
       }
     }
     pm.setPulled(userId, null);
   } catch (e) {
     pm.setPulled(userId, String(e.message || e).split('\n')[0].slice(0, 300));
+    syncHooks.suspect(e);
   } finally {
     pmState.progress = null;
     await page.context().close().catch(() => {});
@@ -261,6 +276,7 @@ async function run() {
       browser ??= await launch();
       if (pushRequested) {
         pushRequested = false;
+        if (!canWrite('pm')) { syncHooks.suspect(); continue; } // tạm dừng ghi: task giữ trạng thái chờ, đẩy lại khi ổn
         const byUser = new Map();
         for (const t of pm.pendingPushes()) byUser.set(t.user_id, [...(byUser.get(t.user_id) || []), t]);
         for (const [uid, list] of byUser) await pushUser(browser, uid, list);

@@ -459,7 +459,9 @@ async function loadDashboard() {
   $('#dueList').innerHTML = due.length
     ? due.map(t => `<div class="it" data-id="${t.id}"><span>${esc(t.title)}</span><span class="d">${t.due_date < today() ? 'Quá hạn ' : 'Hôm nay '}${fmtDate(t.due_date)}</span></div>`).join('')
     : '<div class="empty small-empty">Không có việc nào quá hạn. Tốt lắm!</div>';
-  $('#cronInfo').textContent = `Lịch nhắc: ${describeCron(st.reminderCron)}`;
+  $('#cronInfo').textContent = `Lịch nhắc: ${describeCron(st.reminderCron)}`
+    + (st.ui?.checkedAt ? ` · Kiểm tra giao diện easyhrm: ${st.ui.ok ? 'ổn' : 'có lỗi'} lúc ${new Date(st.ui.checkedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}` : '')
+    + (st.ui?.fallback?.length ? ` (đang dùng cách đọc dự phòng: ${st.ui.fallback.join(', ')})` : '');
   $('#accessInfo').innerHTML = st.publicUrl
     ? `<code>${esc(st.publicUrl)}</code><button class="btn small" id="copyUrl">Sao chép</button>
        <span class="muted">${{
@@ -509,15 +511,39 @@ async function pollStatus() {
   try {
     const st = await api('/api/status');
     const b = $('#syncBadge');
+    const paused = st.ui && !st.ui.ok;
     b.querySelector('span').textContent = st.running ? 'Đang đồng bộ…'
+      : paused ? 'Tạm dừng đồng bộ'
       : st.lastError ? 'Lỗi đồng bộ'
       : st.lastRun ? `Đã đồng bộ ${new Date(st.lastRun).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : 'Sẵn sàng';
-    b.className = 'sync' + (st.running ? ' busy' : st.lastError ? ' err' : '');
+    b.className = 'sync' + (st.running ? ' busy' : paused || st.lastError ? ' err' : '');
     b.title = st.lastError || 'Trạng thái đồng bộ lên hotro.easyhrm.vn';
     if (st.running !== pollStatus.wasRunning && !dlg.open) refresh();
     pollStatus.wasRunning = st.running;
     renderPull(st);
+    renderUiHealth(st.ui);
   } catch { /* server tắt hoặc chưa đăng nhập */ }
+}
+
+// easyhrm đổi giao diện → app tạm dừng đồng bộ (không ghi sai), việc vẫn lưu trong app, tự chạy lại khi kiểm tra đạt
+let uiCheckClicked = false;
+function renderUiHealth(ui) {
+  const el = $('#uiBanner');
+  if (!ui || ui.ok) { el.classList.add('hidden'); uiCheckClicked = false; return; }
+  const steps = ui.failed.map(f => f.name).join(', ');
+  const at = ui.checkedAt ? new Date(ui.checkedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+  el.innerHTML = `<b>easyhrm vừa đổi giao diện — đồng bộ đang tạm dừng.</b>
+    <span class="why">Bước chưa chạy được: ${esc(steps)}${at ? ` (kiểm tra lúc ${at})` : ''}. Việc bạn tạo/sửa vẫn được lưu trong app và sẽ tự đẩy lên khi easyhrm ổn.</span>
+    <button class="btn small" id="uiRecheck" ${ui.checking || uiCheckClicked ? 'disabled' : ''}>${ui.checking ? 'Đang kiểm tra…' : 'Kiểm tra lại'}</button>`;
+  el.title = ui.failed.map(f => `${f.name}: ${f.detail || ''}`).join('\n');
+  el.classList.remove('hidden');
+  $('#uiRecheck').addEventListener('click', async () => {
+    uiCheckClicked = true;
+    $('#uiRecheck').disabled = true;
+    $('#uiRecheck').textContent = 'Đang kiểm tra…';
+    await api('/api/easyhrm/check', { method: 'POST' }).catch(() => {});
+    setTimeout(() => { uiCheckClicked = false; }, 2 * 60_000);
+  });
 }
 
 // ---------- Đăng nhập ----------
