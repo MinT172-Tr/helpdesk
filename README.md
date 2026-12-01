@@ -80,6 +80,10 @@ Mở app bằng Chrome/Edge (localhost hoặc link public) → bấm nút **Cài
   - Ghi chú tiến độ chỉ lưu trong app, không đẩy lên easyhrm.
 - **Nhắc việc:** theo cron `REMINDER_CRON` và khi app khởi động, chỉ khi còn việc chưa xong. Thông báo hiện trên máy chạy app.
 - **Dữ liệu:** `data/` (SQLite, phiên, khoá). Không commit thư mục này.
+- **Ảnh đính kèm (cho nhẹ máy):**
+  - Khi lưu: thu nhỏ cạnh dài còn tối đa 1920px, rồi chọn bản nhỏ nhất giữa JPEG (chất lượng 82) và PNG bảng màu (chỉ dùng cho ảnh PNG, tức ảnh chụp màn hình). Chữ trong ảnh vẫn đọc rõ.
+  - Đã thử: ảnh chụp điện thoại 5,8 MB còn khoảng 1 MB; ảnh chụp màn hình 2K 788 KB còn 177 KB. Nếu bản nén không nhỏ hơn ít nhất 10% thì giữ bản gốc; ảnh GIF giữ nguyên.
+  - Ảnh chỉ lưu trên máy **3 tháng** (`FILE_RETENTION_DAYS`, mặc định 90). App dọn ảnh hết hạn khi khởi động và lúc 12:30 hằng ngày. Ảnh đã đẩy lên easyhrm vẫn còn trên easyhrm.
 
 ## Xác định các bước tạo thẻ trên kanban
 ```powershell

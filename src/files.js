@@ -1,4 +1,9 @@
 // Ảnh đính kèm của công việc hỗ trợ: lưu ở data/uploads/<userId>/, đẩy lên easyhrm khi đồng bộ.
+// Chính sách lưu trữ cho nhẹ máy:
+//  - Nén khi lưu: cạnh dài tối đa 1920px; chọn bản nhỏ nhất giữa JPEG chất lượng 82 và PNG bảng màu (đủ đọc rõ chữ); GIF giữ nguyên.
+//    Bản nén không nhỏ hơn đáng kể thì giữ bản gốc.
+//  - Giữ 90 ngày (FILE_RETENTION_DAYS): quá hạn thì xoá khỏi máy (ảnh đã đẩy lên easyhrm vẫn còn trên easyhrm).
+import sharp from 'sharp';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,6 +26,9 @@ CREATE INDEX IF NOT EXISTS ix_task_files_task ON task_files(task_id);
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_FILES_PER_TASK = 20;
+const MAX_SIDE = 1920;
+const JPEG_QUALITY = 82;
+export const RETENTION_DAYS = Math.max(1, Number(process.env.FILE_RETENTION_DAYS) || 90);
 const TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 const dirOf = userId => join(dataDir, 'uploads', String(Number(userId)));
 
@@ -30,10 +38,33 @@ function safeName(name, ext, i) {
   return `${base || `anh-${Date.now()}-${i + 1}`}.${ext}`;
 }
 
-/** files: [{ name, type, data (base64, có thể kèm tiền tố data:...;base64,) }] */
-export function saveFiles(userId, taskId, files) {
+/** Nén ảnh: trả về { buf, ext, mime } mới, hoặc null nếu giữ bản gốc. */
+async function compress(buf, ext) {
+  if (ext === 'gif') return null; // có thể là ảnh động
+  try {
+    const base = () => sharp(buf, { failOn: 'none' })
+      .rotate() // xoay theo EXIF (ảnh chụp điện thoại)
+      .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' }); // nền trong suốt → trắng
+    // Ảnh chụp (JPEG/WebP) → chỉ JPEG (giữ màu thật). Ảnh PNG (thường là chụp màn hình, nhiều mảng màu phẳng)
+    // → thử thêm PNG bảng màu, lấy bản nhỏ nhất.
+    const candidates = [{ buf: await base().jpeg({ quality: JPEG_QUALITY, mozjpeg: true }).toBuffer(), ext: 'jpg', mime: 'image/jpeg' }];
+    if (ext === 'png') {
+      candidates.push({ buf: await base().png({ compressionLevel: 9, palette: true, quality: 90, effort: 8 }).toBuffer(), ext: 'png', mime: 'image/png' });
+    }
+    candidates.sort((a, b) => a.buf.length - b.buf.length);
+    return candidates[0].buf.length < buf.length * 0.9 ? candidates[0] : null;
+  } catch {
+    return null; // ảnh lạ sharp không đọc được → giữ nguyên
+  }
+}
+
+/**
+ * Bước 1 (chưa ghi gì): kiểm tra + nén. files: [{ name, type, data (base64, có thể kèm tiền tố data:...;base64,) }]
+ * Tách riêng để tạo việc mới chỉ sau khi ảnh đã nén xong (đồng bộ không chạy trước khi có ảnh).
+ */
+export async function prepareFiles(files, existing = 0) {
   if (!Array.isArray(files) || !files.length) return [];
-  const existing = db.prepare('SELECT COUNT(*) n FROM task_files WHERE task_id = ?').get(taskId).n;
   if (existing + files.length > MAX_FILES_PER_TASK) throw new Error(`Tối đa ${MAX_FILES_PER_TASK} ảnh mỗi công việc`);
   // Kiểm tra hết trước rồi mới ghi, để không lưu dở dang
   const prepared = files.map((f, i) => {
@@ -43,8 +74,19 @@ export function saveFiles(userId, taskId, files) {
     if (!buf.length) throw new Error(`Ảnh "${f.name || ''}" bị rỗng`);
     if (buf.length > MAX_FILE_BYTES) throw new Error(`Ảnh "${f.name || ''}" lớn hơn 10MB`);
     if (!looksLikeImage(buf, ext)) throw new Error(`"${f.name || 'file'}" không phải ảnh hợp lệ`);
-    return { buf, ext, mime: f.type, name: safeName(f.name, ext, i) };
+    return { buf, ext, mime: f.type, name: f.name, i };
   });
+  for (const p of prepared) {
+    const c = await compress(p.buf, p.ext);
+    if (c) Object.assign(p, c);
+    p.name = safeName(p.name, p.ext, p.i);
+  }
+  return prepared;
+}
+
+/** Bước 2: ghi ảnh đã chuẩn bị vào đĩa + CSDL. Trả về id các ảnh. */
+export function storeFiles(userId, taskId, prepared) {
+  if (!prepared.length) return [];
   mkdirSync(dirOf(userId), { recursive: true });
   const ins = db.prepare('INSERT INTO task_files (user_id, task_id, name, mime, size, stored) VALUES (?,?,?,?,?,?)');
   return prepared.map(p => {
@@ -53,6 +95,12 @@ export function saveFiles(userId, taskId, files) {
     const r = ins.run(userId, taskId, p.name, p.mime, p.buf.length, stored);
     return Number(r.lastInsertRowid);
   });
+}
+
+/** Thêm ảnh vào việc đã có. */
+export async function saveFiles(userId, taskId, files) {
+  const existing = db.prepare('SELECT COUNT(*) n FROM task_files WHERE task_id = ?').get(taskId).n;
+  return storeFiles(userId, taskId, await prepareFiles(files, existing));
 }
 
 // Kiểm tra chữ ký file (magic bytes) để không nhận file giả đuôi ảnh
@@ -99,4 +147,12 @@ export function unsyncedFiles(userId, taskId) {
 export function markFilesSynced(ids) {
   if (!ids.length) return;
   db.prepare(`UPDATE task_files SET synced = 1 WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+}
+
+/** Xoá ảnh lưu quá RETENTION_DAYS ngày (cả file trên đĩa lẫn bản ghi). Trả về số ảnh đã xoá. */
+export function purgeOldFiles(days = RETENTION_DAYS) {
+  const old = db.prepare("SELECT id, user_id, stored FROM task_files WHERE created_at < datetime('now','localtime', ?)").all(`-${Number(days)} days`);
+  for (const f of old) rmSync(join(dirOf(f.user_id), f.stored), { force: true });
+  if (old.length) db.prepare(`DELETE FROM task_files WHERE id IN (${old.map(() => '?').join(',')})`).run(...old.map(f => f.id));
+  return old.length;
 }

@@ -289,10 +289,11 @@ app.get('/api/tasks/:id', wrap((req, res) => {
   if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
   res.json({ ...t, files: files.listFiles(uid(req), t.id) });
 }));
-app.post('/api/tasks', wrap((req, res) => {
+app.post('/api/tasks', wrap(async (req, res) => {
+  const prepared = await files.prepareFiles(req.body.files); // kiểm tra + nén ảnh trước khi tạo việc
   const t = db.createTask(uid(req), req.body);
   try {
-    files.saveFiles(uid(req), t.id, req.body.files); // ảnh dán vào lúc tạo → đi kèm form tạo thẻ trên easyhrm
+    files.storeFiles(uid(req), t.id, prepared); // ảnh dán vào lúc tạo → đi kèm form tạo thẻ trên easyhrm
   } catch (e) {
     db.deleteTask(uid(req), t.id);
     throw e;
@@ -302,10 +303,10 @@ app.post('/api/tasks', wrap((req, res) => {
 }));
 
 // ---------- Ảnh đính kèm ----------
-app.post('/api/tasks/:id/files', wrap((req, res) => {
+app.post('/api/tasks/:id/files', wrap(async (req, res) => {
   const t = db.getTask(uid(req), idOf(req));
   if (!t) return res.status(404).json({ error: 'Không tìm thấy' });
-  files.saveFiles(uid(req), t.id, req.body.files);
+  await files.saveFiles(uid(req), t.id, req.body.files);
   db.setSync(t.id, { sync_status: 'pending', sync_error: null }); // đẩy ảnh mới lên thẻ
   enqueue();
   res.status(201).json(files.listFiles(uid(req), t.id));
@@ -488,6 +489,10 @@ app.listen(PORT, HOST, () => {
   const hdStale = u => !u.hd_pulled_at || Date.now() - new Date(u.hd_pulled_at.replace(' ', 'T')).getTime() > 15 * 60_000;
   activeUsers().filter(hdStale).forEach(u => pullHelpdesk(u.id));
   console.log(`[sync] Lịch đọc ngược kanban hỗ trợ: ${HD_PULL_CRON}`);
+  // Ảnh đính kèm chỉ giữ trên máy FILE_RETENTION_DAYS ngày (mặc định 90): dọn khi khởi động và 12:30 hằng ngày
+  const purge = () => { try { const n = files.purgeOldFiles(); if (n) console.log(`[files] đã xoá ${n} ảnh quá ${files.RETENTION_DAYS} ngày`); } catch (e) { console.error('[files]', e.message); } };
+  purge();
+  cron.schedule('30 12 * * *', purge);
   // Kiểm tra giao diện easyhrm: 1 phút sau khi khởi động và 6:45 sáng (trước giờ làm), thứ 2 – thứ 7
   setTimeout(() => checkEasyhrm(activeUsers(), { force: true }).catch(() => {}), 60_000);
   cron.schedule('45 6 * * 1-6', () => checkEasyhrm(activeUsers(), { force: true }).catch(() => {}));
