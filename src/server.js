@@ -9,7 +9,8 @@ import { enqueue, syncState, refreshProjects, pullHelpdesk, syncHooks } from './
 import { checkEasyhrm, onRecover, isChecking } from './uicheck.js';
 import { getHealth } from './uihealth.js';
 const HD_PULL_CRON = process.env.HD_PULL_CRON || '*/15 7-19 * * 1-6';
-import { startReminder, notify, DEFAULT_REMINDER_CRON } from './reminder.js';
+import { startReminder, notify, buildReminder, DEFAULT_REMINDER_CRON } from './reminder.js';
+import * as push from './push.js';
 import { buildAlerts } from './alerts.js';
 import { verifyLogin, saveCookies, clearSession, InvalidCredentials } from './easyhrm.js';
 import { encrypt, newToken, hashToken } from './secret.js';
@@ -111,6 +112,12 @@ setInterval(() => { for (const m of [ipAttempts, userAttempts]) for (const k of 
 const ALLOWED_USERS = new Set(String(process.env.ALLOWED_USERS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
 const isAllowed = username => !ALLOWED_USERS.size || ALLOWED_USERS.has(String(username).toLowerCase());
 const activeUsers = () => db.listUsers().filter(u => isAllowed(u.username)); // job nền chỉ chạy cho người được phép
+// Tối đa MAX_USERS tài khoản dùng app (mặc định 20): người đã từng đăng nhập luôn vào được; người mới chỉ khi còn chỗ
+const MAX_USERS = Math.max(1, Number(process.env.MAX_USERS) || 20);
+const hasSlot = username => {
+  const users = db.listUsers();
+  return users.some(u => u.username.toLowerCase() === String(username).toLowerCase()) || users.length < MAX_USERS;
+};
 
 // Giao diện easyhrm: đồng bộ lỗi → chạy bài tự kiểm tra (chỉ đọc). Lỗi phiên/mạng không phải do giao diện → bỏ qua.
 // Đang ổn: tối đa 1 lần/giờ; đang lỗi: 20 phút/lần (để tự chạy lại sớm khi easyhrm ổn).
@@ -158,6 +165,7 @@ app.post('/api/auth/login', wrap(async (req, res) => {
     }
   };
   if (!isAllowed(username)) return res.status(403).json({ error: 'Tài khoản này chưa được cấp quyền dùng Helpdesk Notes — liên hệ người quản trị app' });
+  if (!hasSlot(username)) return res.status(403).json({ error: `Helpdesk Notes đã đủ ${MAX_USERS} người dùng — liên hệ người quản trị app` });
 
   let cookies;
   loginsInFlight++;
@@ -340,6 +348,17 @@ app.post('/api/tasks/:id/notes', wrap((req, res) => {
 }));
 
 app.post('/api/sync', (req, res) => { enqueue(); res.json({ ok: true }); });
+// ---------- Thông báo đẩy (Web Push): máy nào cũng nhận, không cần cài gì ----------
+app.get('/api/push/key', (req, res) => res.json({ key: push.publicKey, devices: push.deviceCount(uid(req)) }));
+app.post('/api/push/subscribe', wrap((req, res) => {
+  push.subscribe(uid(req), req.body?.sub, req.headers['user-agent']);
+  res.json({ ok: true, devices: push.deviceCount(uid(req)) });
+}));
+app.post('/api/push/unsubscribe', wrap((req, res) => res.json({ ok: push.unsubscribe(uid(req), req.body?.endpoint) > 0 })));
+app.post('/api/push/test', wrap(async (req, res) => {
+  const n = await push.sendToUser(uid(req), { title: 'Helpdesk Notes đã bật thông báo', body: 'Bạn sẽ nhận nhắc việc ở góc màn hình kể cả khi đã tắt app.', tag: 'test' });
+  res.json({ sent: n });
+}));
 app.post('/api/pull', (req, res) => { pullHelpdesk(uid(req)); res.json({ ok: true }); });
 // Kiểm tra lại giao diện easyhrm ngay (nút "Kiểm tra lại" trên app); tối đa 1 lần / 2 phút
 // AI (SDS-AI nội bộ): đọc tin nhắn / ảnh chụp đoạn chat → gợi ý tiêu đề, khách hàng, cấp độ, mô tả cho form
@@ -406,11 +425,16 @@ app.get('/api/dashboard', wrap((req, res) => {
   });
 }));
 // Thử nhắc: trên máy chạy server → thông báo Windows; thiết bị khác → giao diện tự hiện thông báo trình duyệt
-app.post('/api/remind-now', (req, res) => {
+app.post('/api/remind-now', wrap(async (req, res) => {
   if (isLocalRequest(req)) db.touchLocal(uid(req));
+  if (push.hasPush(uid(req))) { // đã bật thông báo đẩy → gửi tới mọi thiết bị của người này
+    const r = buildReminder(uid(req));
+    const n = r ? await push.sendToUser(uid(req), { title: r.title, body: r.message, tag: 'digest', url: '/' }) : 0;
+    return res.json({ sent: n > 0, push: true });
+  }
   const sent = notify(PORT, uid(req)) > 0;
   res.json({ sent, desktop: sent });
-});
+}));
 
 // ---------- Lý do tồn đọng ----------
 app.get('/api/tasks/:id/late', wrap((req, res) => {
@@ -487,6 +511,16 @@ app.listen(PORT, HOST, () => {
   pmPush();
   console.log(`[pm] Lịch đọc dự án: ${PM_CRON}`);
   cron.schedule('* * * * *', () => { try { mt.remindUpcoming(PORT); } catch (e) { console.error('[meetings]', e.message); } });
+  // Thông báo đẩy: cảnh báo tồn đọng mỗi phút (trong giờ làm) + bản tóm tắt theo lịch nhắc, cho mọi người đã bật
+  cron.schedule('* * * * *', () => push.pushAlerts(activeUsers()).catch(e => console.error('[push]', e.message)));
+  const digestCron = process.env.REMINDER_CRON || DEFAULT_REMINDER_CRON;
+  if (cron.validate(digestCron)) cron.schedule(digestCron, () => {
+    for (const u of activeUsers()) {
+      if (!push.hasPush(u.id)) continue;
+      const r = buildReminder(u.id);
+      if (r) push.sendToUser(u.id, { title: r.title, body: r.message, tag: 'digest', url: '/' }).catch(() => {});
+    }
+  });
   // Hỗ trợ: đọc ngược kanban định kỳ; khi khởi động thì đọc nếu cũ hơn 15 phút
   if (cron.validate(HD_PULL_CRON)) cron.schedule(HD_PULL_CRON, () => activeUsers().forEach(u => pullHelpdesk(u.id)));
   const hdStale = u => !u.hd_pulled_at || Date.now() - new Date(u.hd_pulled_at.replace(' ', 'T')).getTime() > 15 * 60_000;

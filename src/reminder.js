@@ -4,6 +4,7 @@ import cron from 'node-cron';
 import notifier from 'node-notifier';
 import { desktopUser } from './db.js';
 import { buildAlerts } from './alerts.js';
+import { hasPush } from './push.js';
 
 export const DEFAULT_REMINDER_CRON = '15 8,17 * * *';
 
@@ -30,6 +31,7 @@ export function buildReminder(userId) {
 export function notify(port, userId) {
   const u = desktopUser();
   if (!u || (userId !== undefined && u.id !== userId)) return 0;
+  if (hasPush(u.id)) return 0; // đã bật thông báo đẩy → server gửi qua đó (tránh báo trùng)
   const r = buildReminder(u.id);
   if (!r) return 0;
   notifier.notify({
@@ -51,7 +53,7 @@ const staleSent = new Set();
 let staleDay = '';
 export function notifyStale(port) {
   const u = desktopUser();
-  if (!u) return 0;
+  if (!u || hasPush(u.id)) return 0; // đã bật thông báo đẩy → pushAlerts gửi (tránh báo trùng)
   const day = new Date().toLocaleDateString('en-CA');
   if (day !== staleDay) { staleSent.clear(); staleDay = day; }
   const fresh = buildAlerts(u.id).items.filter(i => i.stale && !staleSent.has(`${u.id}:${i.key}`));

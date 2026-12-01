@@ -5,6 +5,7 @@ import { launch, openUserPage, gotoKanban, readProjects, pushTask, scanHelpdesk 
 import { decrypt } from './secret.js';
 import { unsyncedFiles, markFilesSynced } from './files.js';
 import { canWrite } from './uihealth.js';
+import { hasPush, sendToUser } from './push.js';
 
 export const PAUSED_MSG = 'Tạm dừng đồng bộ: giao diện easyhrm vừa thay đổi — việc vẫn lưu trong app, sẽ tự đồng bộ khi ổn';
 /** server.js gán: chạy kiểm tra giao diện easyhrm khi đồng bộ gặp lỗi (có giãn cách). */
@@ -36,8 +37,14 @@ async function pullUser(page, user, auth) {
     const cards = await scanHelpdesk(page, auth);
     const r = db.applyRemoteCards(user.id, cards, user.display_name);
     syncState.lastPull[user.id] = { at: new Date().toISOString(), scanned: cards.length, updated: r.updated.length, imported: r.imported.length };
-    // Thông báo Windows chỉ khi người này đang dùng app trên máy chạy server (người khác: chuông/trình duyệt của họ)
-    if (r.imported.length && db.desktopUser()?.id === user.id) {
+    // Đã bật thông báo đẩy → gửi tới mọi thiết bị của người đó; chưa bật → thông báo Windows nếu đang dùng app trên máy chạy server
+    if (r.imported.length && hasPush(user.id)) {
+      sendToUser(user.id, {
+        title: `${r.imported.length} yêu cầu mới giao cho bạn trên easyhrm`,
+        body: r.imported.slice(0, 3).map(c => `• ${c.code} ${c.title}`).join('\n'),
+        tag: `new-${Date.now()}`, url: '/', urgent: true,
+      }).catch(() => {});
+    } else if (r.imported.length && db.desktopUser()?.id === user.id) {
       notifier.notify({
         title: `${r.imported.length} yêu cầu mới giao cho bạn trên easyhrm`,
         message: r.imported.slice(0, 3).map(c => `• ${c.code} ${c.title}`).join('\n'),

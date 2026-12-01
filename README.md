@@ -55,6 +55,21 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
   - Dán lại cùng tin nhắn hoặc cùng ảnh trong 10 phút thì app dùng lại kết quả cũ, không tốn lượt.
   - Khi SDS-AI báo hết lượt (429), cả app tạm ngừng gọi theo thời gian gateway yêu cầu (mặc định 60 giây). Form vẫn được điền theo cách thường.
 
+## Thông báo trên máy của từng người (không cần cài gì)
+- Lần đầu mở app, mỗi máy thấy dải **"Bật thông báo"** (hoặc bấm chuông, chọn **Bật thông báo trên thiết bị này**). Chỉ cần bấm một lần.
+- Từ đó, server gửi **thông báo đẩy (Web Push)** tới đúng người. Thông báo hiện ở góc màn hình Windows, **kể cả khi đã tắt tab hoặc app**, miễn là Chrome hoặc Edge còn chạy nền (mặc định trên Windows là có).
+- Các loại thông báo:
+  - Nhắc việc tồn đọng lúc 8:15 và 17:15.
+  - Ticket quá hạn, đến hạn, hoặc đứng yên quá 1–2 giờ.
+  - Yêu cầu mới được giao trên easyhrm.
+  - Cuộc họp sắp bắt đầu.
+- Bấm vào thông báo là mở đúng việc trong app.
+- Cảnh báo tồn đọng chỉ gửi trong giờ làm (`PUSH_HOUR_FROM` đến `PUSH_HOUR_TO`, mặc định 7h–20h). Mỗi cảnh báo gửi 1 lần mỗi ngày. Lịch họp thì gửi theo giờ họp.
+- Đăng xuất thì máy đó thôi nhận thông báo của tài khoản vừa thoát.
+- Người đã bật thông báo đẩy sẽ không nhận thêm thông báo Windows kiểu cũ từ máy chạy server, nên không bị báo trùng.
+- Yêu cầu: server ra được internet (tới dịch vụ đẩy của Google, Microsoft…). Nội dung thông báo được mã hoá đầu cuối.
+- Khoá gửi thông báo nằm ở `data/vapid.json`. **Khi chuyển server, mang theo file này** để các máy không phải bật lại.
+
 ## Khi easyhrm đổi giao diện
 easyhrm (Blazor Server) không có API đọc ticket, nên app đọc và ghi bằng cách thao tác trang web. Để không bị hỏng khi easyhrm đổi giao diện:
 - **Đọc linh hoạt:** app dựa vào những thứ ít thay đổi, như mã thẻ `ABC-123`, tên cột "Yêu cầu mới / Đã tiếp nhận / Hoàn thành", nhãn cấp độ, nhãn ô… Khi class CSS đổi, app tự chuyển sang cách đọc dự phòng. Đã thử: xoá toàn bộ class trên trang, vẫn đọc đúng 31/31 thẻ.

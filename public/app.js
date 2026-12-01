@@ -835,6 +835,19 @@ async function updateGreeting() {
     + (hot.length ? ` <span class="hot">Cần chú ý: ${hot.join(', ')}.</span>` : '');
 }
 
+// Bấm thông báo đẩy → mở đúng chỗ: /#open=<view>:<id>[:r]
+function openFromHash(hash) {
+  const m = /^#open=(.+)$/.exec(hash || '');
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const [v, id, r] = decodeURIComponent(m[1]).split(':');
+  if (!['tasks', 'projects', 'meetings'].includes(v)) return;
+  if (v === 'meetings') return document.querySelector('.tab[data-view="meetings"]')?.click();
+  if (/^\d+$/.test(id || '')) window.goToAlert?.(v, id, r === 'r');
+}
+addEventListener('hashchange', () => openFromHash(location.hash));
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'open') { window.focus(); openFromHash(e.data.hash); } });
+
 function showApp(me) {
   $('#whoami').textContent = me.username;
   updateGreeting();
@@ -848,6 +861,7 @@ function showApp(me) {
   loadCustomerList();
   applyCompose();
   startLive();
+  openFromHash(location.hash);
   pollStatus();
   clearInterval(pollTimer);
   pollTimer = setInterval(pollStatus, 4000);
@@ -875,6 +889,7 @@ $('#loginForm').addEventListener('submit', async e => {
 });
 
 $('#logoutBtn').addEventListener('click', async () => {
+  await window.pushLogout?.(); // thiết bị này thôi nhận thông báo của tài khoản vừa đăng xuất
   await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   showLogin();
 });

@@ -463,6 +463,13 @@ dialog.wide { width: min(1120px, 96vw); }
 .ui-banner .why { color: var(--text); opacity: .8; }
 .ui-banner .btn { margin-left: auto; }
 .ui-banner.hidden { display: none; }
+/* Mời bật thông báo đẩy */
+.push-nudge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; font-size: var(--fs-sm);
+  background: var(--accent-soft); color: var(--text); border-bottom: 1px solid var(--line); }
+.push-nudge > span { flex: 1 1 320px; }
+.push-nudge b { font-weight: 600; color: var(--accent); }
+.push-nudge .why { color: var(--muted); }
+.push-nudge.hidden { display: none; }
 .log { background: var(--sunken); border-radius: var(--r-md); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
 .log h4 { font-size: var(--fs-sm); }
 .notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s2); }

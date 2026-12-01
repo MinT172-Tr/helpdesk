@@ -2,6 +2,7 @@
 // Thời gian lưu dạng giờ địa phương 'YYYY-MM-DDTHH:MM' (cùng múi giờ với máy chạy app).
 import notifier from 'node-notifier';
 import { db, getUser, desktopUser } from './db.js';
+import { hasPush, sendToUser } from './push.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS meetings (
@@ -115,15 +116,23 @@ export function meetingSummary(userId) {
 
 /** Chạy mỗi phút: nhắc cuộc họp sắp bắt đầu (trong khoảng remind_before phút). */
 export function remindUpcoming(port) {
-  // Thông báo Windows chỉ cho tài khoản đang dùng app trên máy này; người khác được trình duyệt của họ nhắc (alerts)
+  // Ai đã bật thông báo đẩy → gửi tới mọi thiết bị của người đó (máy nào cũng nhận, không cần cài gì).
+  // Chưa bật: chỉ tài khoản đang dùng app trên máy chạy server nhận thông báo Windows; người khác do trình duyệt đang mở nhắc.
   const owner = desktopUser();
-  if (!owner) return;
   const now = localNow();
-  const rows = db.prepare(`SELECT * FROM meetings WHERE user_id = ? AND status = 'scheduled' AND reminded = 0 AND remind_before > 0
-    AND start_at >= ? AND start_at <= ?`).all(owner.id, now, localNow(1440));
+  const rows = db.prepare(`SELECT * FROM meetings WHERE status = 'scheduled' AND reminded = 0 AND remind_before > 0
+    AND start_at >= ? AND start_at <= ?`).all(now, localNow(1440));
   for (const m of rows) {
     const minsLeft = Math.round((new Date(m.start_at) - Date.now()) / 60_000);
     if (minsLeft > m.remind_before) continue;
+    const title = `Họp lúc ${m.start_at.slice(11)}${minsLeft > 0 ? ` (còn ${minsLeft} phút)` : ''}: ${m.title}`;
+    if (hasPush(m.user_id)) {
+      sendToUser(m.user_id, { title, body: [m.customer, m.location].filter(Boolean).join(' · ') || 'Mở Helpdesk Notes để xem',
+        tag: `meet-${m.id}`, url: `/#open=${encodeURIComponent(`meetings:${m.id}`)}`, urgent: true, ttl: 1800 }).catch(() => {});
+      db.prepare('UPDATE meetings SET reminded = 1 WHERE id = ?').run(m.id);
+      continue;
+    }
+    if (!owner || m.user_id !== owner.id) continue;
     const user = getUser(m.user_id);
     notifier.notify({
       title: `Họp lúc ${m.start_at.slice(11)}${minsLeft > 0 ? ` (còn ${minsLeft} phút)` : ''}: ${m.title}`,
