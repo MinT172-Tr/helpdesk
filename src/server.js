@@ -343,8 +343,7 @@ app.post('/api/sync', (req, res) => { enqueue(); res.json({ ok: true }); });
 app.post('/api/pull', (req, res) => { pullHelpdesk(uid(req)); res.json({ ok: true }); });
 // Kiểm tra lại giao diện easyhrm ngay (nút "Kiểm tra lại" trên app); tối đa 1 lần / 2 phút
 // AI (SDS-AI nội bộ): đọc tin nhắn / ảnh chụp đoạn chat → gợi ý tiêu đề, khách hàng, cấp độ, mô tả cho form
-const aiUse = new Map(); // userId → [thời điểm] trong 10 phút gần nhất
-let aiInFlight = 0;
+// Giới hạn lượt gọi (chung cả app / từng người / khi SDS-AI báo hết lượt) và bộ nhớ đệm nằm trong src/ai.js
 const IMG_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 app.post('/api/ai/ticket', wrap(async (req, res) => {
   if (!aiEnabled()) return res.status(404).json({ error: 'Chưa bật AI (SDS_AI_KEY)' });
@@ -354,13 +353,7 @@ app.post('/api/ai/ticket', wrap(async (req, res) => {
     return res.status(400).json({ error: 'Ảnh không hợp lệ (tối đa 3 ảnh PNG/JPEG/WebP/GIF)' });
   }
   if (!text && !images.length) return res.status(400).json({ error: 'Chưa có nội dung để đọc' });
-  const now = Date.now();
-  const used = (aiUse.get(uid(req)) || []).filter(t => now - t < 10 * 60_000);
-  if (used.length >= 40) return res.status(429).json({ error: 'Dùng AI quá nhiều trong 10 phút — thử lại sau' });
-  if (aiInFlight >= 3) return res.status(429).json({ error: 'AI đang bận — thử lại sau vài giây' });
-  aiUse.set(uid(req), [...used, now]);
-  aiInFlight++;
-  try { res.json(await extractTicket({ text, images })); } finally { aiInFlight--; }
+  res.json(await extractTicket({ text, images, userId: uid(req) }));
 }));
 
 app.post('/api/easyhrm/check', (req, res) => {

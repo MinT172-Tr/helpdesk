@@ -49,7 +49,11 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
 - **Dán ảnh chụp đoạn chat khi form trống:** ảnh được đính kèm, rồi AI đọc ảnh (khoảng 5–8 giây) để điền tiêu đề, khách hàng, ưu tiên, cùng nội dung đọc được vào Mô tả. AI có thể đọc sai vài chữ, nên luôn đối chiếu với ảnh.
 - Nút **Đọc bằng AI**: đọc lại Mô tả và các ảnh đang đính kèm.
 - AI chỉ điền đè những ô bạn chưa sửa. App không bao giờ tự bấm Lưu.
-- Giới hạn 40 lượt / 10 phút cho mỗi người.
+- **Giới hạn lượt gọi:** SDS-AI cho cả team QLDV dùng chung 100 lượt/phút, kể cả qua công cụ khác, nên app chỉ dùng một phần:
+  - Cả app tối đa 60 lượt/phút (`SDS_AI_RPM`).
+  - Mỗi người tối đa 10 lượt/phút (`SDS_AI_USER_RPM`), và mỗi lúc chỉ 1 lượt đang chạy.
+  - Dán lại cùng tin nhắn hoặc cùng ảnh trong 10 phút thì app dùng lại kết quả cũ, không tốn lượt.
+  - Khi SDS-AI báo hết lượt (429), cả app tạm ngừng gọi theo thời gian gateway yêu cầu (mặc định 60 giây). Form vẫn được điền theo cách thường.
 
 ## Khi easyhrm đổi giao diện
 easyhrm (Blazor Server) không có API đọc ticket, nên app đọc và ghi bằng cách thao tác trang web. Để không bị hỏng khi easyhrm đổi giao diện:

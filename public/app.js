@@ -841,6 +841,7 @@ async function fillCompose(text) {
 // ---------- AI (SDS-AI nội bộ của công ty): đọc tin nhắn / ảnh chụp đoạn chat → điền form ----------
 let aiOn = false; // bật khi server có SDS_AI_KEY (cập nhật từ /api/status)
 let aiSeq = 0;
+let aiPending = Promise.resolve(); // lượt gọi AI đang chạy
 function setAiAvailable(on) {
   aiOn = !!on;
   $('#aiFillBtn').classList.toggle('hidden', !aiOn);
@@ -886,7 +887,12 @@ async function aiFill({ text = '', files = [] } = {}) {
   quickInfo(files.length ? 'AI đang đọc ảnh…' : 'AI đang đọc tin nhắn…');
   try {
     const images = await Promise.all(files.slice(0, 3).map(imageToDataUrl));
-    const [r] = await Promise.all([api('/api/ai/ticket', { method: 'POST', body: { text, images } }), customerKeys.length ? null : loadCustomerList()]);
+    // Server chỉ cho mỗi người 1 lượt AI cùng lúc → chờ lượt trước xong (kết quả cũ sẽ bị bỏ qua)
+    await aiPending.catch(() => {});
+    if (seq !== aiSeq) return;
+    const req = api('/api/ai/ticket', { method: 'POST', body: { text, images } });
+    aiPending = req;
+    const [r] = await Promise.all([req, customerKeys.length ? null : loadCustomerList()]);
     if (seq !== aiSeq) return; // đã có lượt đọc mới hơn
     const same = k => f[k].value === before[k];
     const c = matchCustomer(r);
@@ -900,7 +906,7 @@ async function aiFill({ text = '', files = [] } = {}) {
       f.description.value = f.description.value.trim() ? `${f.description.value.trim()}\n\n${fromImg}` : fromImg;
     }
     updateTitlePreview();
-    quickInfo(`AI đã điền form (${(r.ms / 1000).toFixed(1)} giây)${f.customer.value ? (c.why ? ` — khách hàng ${c.why}` : '') : ' — chưa rõ khách hàng, nhập Khách hàng'}. Kiểm tra lại rồi bấm Lưu.`);
+    quickInfo(`AI đã điền form (${r.cached ? 'dùng lại kết quả vừa đọc' : `${(r.ms / 1000).toFixed(1)} giây`})${f.customer.value ? (c.why ? ` — khách hàng ${c.why}` : '') : ' — chưa rõ khách hàng, nhập Khách hàng'}. Kiểm tra lại rồi bấm Lưu.`);
   } catch (e) {
     if (seq === aiSeq) quickInfo(`AI chưa đọc được: ${e.message}. Form vẫn điền theo cách thường.`, true);
   } finally {
