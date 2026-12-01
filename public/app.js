@@ -803,7 +803,7 @@ function describeCron(expr) {
   const [m, h, , , dow] = String(expr || '').split(' ');
   if (!/^\d+$/.test(m) || !/^[\d,]+$/.test(h || '')) return expr;
   const times = h.split(',').map(x => `${x}:${m.padStart(2, '0')}`).join(' và ');
-  return `${times}${dow === '1-5' ? ', thứ 2 – thứ 6' : dow === '*' ? ' mỗi ngày' : ''}`;
+  return `${times}${{ '1-5': ', thứ 2 – thứ 6', '1-6': ', thứ 2 – thứ 7', '*': ' mỗi ngày' }[dow] || ''}`;
 }
 
 async function updateGreeting() {
@@ -841,8 +841,8 @@ function openFromHash(hash) {
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
   const [v, id, r] = decodeURIComponent(m[1]).split(':');
-  if (!['tasks', 'projects', 'meetings'].includes(v)) return;
-  if (v === 'meetings') return document.querySelector('.tab[data-view="meetings"]')?.click();
+  if (!['tasks', 'projects', 'meetings', 'dashboard'].includes(v)) return;
+  if (v === 'meetings' || v === 'dashboard') return document.querySelector(`.tab[data-view="${v}"]`)?.click();
   if (/^\d+$/.test(id || '')) window.goToAlert?.(v, id, r === 'r');
 }
 addEventListener('hashchange', () => openFromHash(location.hash));

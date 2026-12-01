@@ -97,7 +97,10 @@ Mở app bằng Chrome/Edge (localhost hoặc link public) → bấm nút **Cài
   - Trạng thái: Cần làm → Yêu cầu mới · Đang làm / Chờ phản hồi → Đã tiếp nhận · Đã xong → Hoàn thành (thẻ đã "Đã đóng" thì giữ nguyên).
   - Cấp độ: Thấp / Trung bình / Cao / Khẩn cấp.
   - Ghi chú tiến độ chỉ lưu trong app, không đẩy lên easyhrm.
-- **Nhắc việc:** theo cron `REMINDER_CRON` và khi app khởi động, chỉ khi còn việc chưa xong. Thông báo hiện trên máy chạy app.
+- **Nhắc việc:** theo cron `REMINDER_CRON` (mặc định 8:15 và 17:15, thứ 2 – thứ 7). App luôn gửi đúng giờ, kể cả khi không có gì gấp:
+  - **Đầu ngày:** việc hỗ trợ đang mở, task dự án đang làm, lịch họp hôm nay (có thêm dòng ‼ nếu có việc quá hạn hoặc vướng mắc).
+  - **Cuối ngày:** hôm nay đã xong bao nhiêu (hỗ trợ và task dự án), còn lại bao nhiêu, ngày mai làm tiếp việc gì, ngày mai có họp không.
+  - Khi server vừa khởi động, app chỉ nhắc nếu có việc gấp.
 - **Dữ liệu:** `data/` (SQLite, phiên, khoá). Không commit thư mục này.
 - **Ảnh đính kèm (cho nhẹ máy):**
   - Khi lưu: thu nhỏ cạnh dài còn tối đa 1920px, rồi chọn bản nhỏ nhất giữa JPEG (chất lượng 82) và PNG bảng màu (chỉ dùng cho ảnh PNG, tức ảnh chụp màn hình). Chữ trong ảnh vẫn đọc rõ.

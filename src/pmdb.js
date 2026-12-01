@@ -7,6 +7,10 @@ export const PM_STATUSES = ['Mới', 'Đang làm', 'Vướng mắc', 'Chờ soá
 if (!db.prepare('PRAGMA table_info(pm_tasks)').all().some(c => c.name === 'due_date')) {
   db.exec('ALTER TABLE pm_tasks ADD COLUMN due_date TEXT');
 }
+// Lúc task chuyển sang "Hoàn thành" (để đếm việc xong trong ngày cho bản nhắc cuối ngày)
+if (!db.prepare('PRAGMA table_info(pm_tasks)').all().some(c => c.name === 'done_at')) {
+  db.exec('ALTER TABLE pm_tasks ADD COLUMN done_at TEXT');
+}
 
 /** bars: [{ name, from, to }] đọc từ tab Gantt (ngày dạng YYYY-MM-DD). Tên trùng task → hạn riêng của task. */
 export function saveTaskSchedule(userId, customerId, bars) {
@@ -51,6 +55,9 @@ export function saveBoard(userId, customerId, board) {
     const upTask = db.prepare(`INSERT INTO pm_tasks (user_id, customer_id, code, phase, title, assignee, status, priority, note, time_label)
       VALUES (?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(user_id, customer_id, code) DO UPDATE SET phase=excluded.phase, title=excluded.title, assignee=excluded.assignee,
+        done_at = CASE WHEN excluded.status != 'Hoàn thành' THEN NULL
+          WHEN COALESCE(pm_tasks.status, '') != 'Hoàn thành' THEN COALESCE(pm_tasks.done_at, datetime('now','localtime'))
+          ELSE pm_tasks.done_at END,
         status=excluded.status, priority=excluded.priority, note=excluded.note, time_label=excluded.time_label`);
     // Task đã bấm "Tạo thẻ" nhưng chưa ghi được mã → khớp theo tên + giai đoạn
     const orphans = db.prepare('SELECT id, phase, title FROM pm_tasks WHERE user_id = ? AND customer_id = ? AND code IS NULL AND remote_created = 1').all(userId, customerId);
@@ -122,8 +129,8 @@ export function myTasks(userId) {
 /** Task dự án giao cho chính người dùng: theo trạng thái, theo dự án, hạn sắp tới (cho dashboard cá nhân). */
 export function myTaskStats(userId) {
   const me = getUser(userId)?.display_name;
-  if (!me) return { me: null, total: 0, done: 0, open: 0, byStatus: {}, projects: [], overdue: [], dueSoon: [] };
-  const rows = db.prepare(`SELECT t.id, t.customer_id, t.code, t.title, t.due_date, COALESCE(t.pending_status, t.status, 'Mới') AS st, p.name AS project
+  if (!me) return { me: null, total: 0, done: 0, doneToday: 0, open: 0, byStatus: {}, projects: [], overdue: [], dueSoon: [], openList: [] };
+  const rows = db.prepare(`SELECT t.id, t.customer_id, t.code, t.title, t.due_date, t.done_at, COALESCE(t.pending_status, t.status, 'Mới') AS st, p.name AS project
     FROM pm_tasks t JOIN pm_projects p ON p.user_id = t.user_id AND p.customer_id = t.customer_id
     WHERE t.user_id = ? AND (t.assignee = ? OR (t.code IS NULL AND t.assign_to = ?))`).all(userId, me, me);
   const open = rows.filter(r => r.st !== 'Hoàn thành');
@@ -144,7 +151,9 @@ export function myTaskStats(userId) {
     me,
     total: rows.length,
     done: rows.length - open.length,
+    doneToday: rows.filter(r => r.st === 'Hoàn thành' && String(r.done_at || '').startsWith(today)).length,
     open: open.length,
+    openList: open.map(pick),
     byStatus,
     projects: [...proj.values()].filter(p => p.open).sort((a, b) => b.open - a.open || a.name.localeCompare(b.name, 'vi')),
     overdue: open.filter(r => r.due_date && r.due_date < today).sort((a, b) => a.due_date.localeCompare(b.due_date)).map(pick),
@@ -217,4 +226,8 @@ export function retryErrors(userId) {
 export const setTaskFields = (id, f) => {
   const cols = Object.keys(f);
   db.prepare(`UPDATE pm_tasks SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map(c => f[c]), id);
+  // Vừa đẩy trạng thái lên easyhrm: ghi/xoá lúc hoàn thành
+  if ('status' in f) {
+    db.prepare(`UPDATE pm_tasks SET done_at = CASE WHEN status = 'Hoàn thành' THEN COALESCE(done_at, datetime('now','localtime')) ELSE NULL END WHERE id = ?`).run(id);
+  }
 };

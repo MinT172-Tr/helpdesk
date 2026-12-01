@@ -429,7 +429,7 @@ app.post('/api/remind-now', wrap(async (req, res) => {
   if (isLocalRequest(req)) db.touchLocal(uid(req));
   if (push.hasPush(uid(req))) { // đã bật thông báo đẩy → gửi tới mọi thiết bị của người này
     const r = buildReminder(uid(req));
-    const n = r ? await push.sendToUser(uid(req), { title: r.title, body: r.message, tag: 'digest', url: '/' }) : 0;
+    const n = await push.sendToUser(uid(req), { title: r.title, body: r.message, tag: 'digest', url: r.url });
     return res.json({ sent: n > 0, push: true });
   }
   const sent = notify(PORT, uid(req)) > 0;
@@ -501,7 +501,7 @@ app.use((err, req, res, next) => {
 app.listen(PORT, HOST, () => {
   console.log(`Helpdesk Notes: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   startReminder(PORT);
-  setTimeout(() => notify(PORT), 5000); // nhắc ngay khi khởi động nếu còn việc
+  setTimeout(() => notify(PORT, undefined, { alertsOnly: true }), 5000); // khởi động: chỉ nhắc nếu có việc gấp
   enqueue();
   // Dự án: đọc lại định kỳ; khi khởi động thì đọc nếu dữ liệu cũ hơn 30 phút
   const pullAll = () => activeUsers().forEach(u => pmPull(u.id));
@@ -518,7 +518,7 @@ app.listen(PORT, HOST, () => {
     for (const u of activeUsers()) {
       if (!push.hasPush(u.id)) continue;
       const r = buildReminder(u.id);
-      if (r) push.sendToUser(u.id, { title: r.title, body: r.message, tag: 'digest', url: '/' }).catch(() => {});
+      push.sendToUser(u.id, { title: r.title, body: r.message, tag: `digest-${r.kind}`, url: r.url }).catch(() => {});
     }
   });
   // Hỗ trợ: đọc ngược kanban định kỳ; khi khởi động thì đọc nếu cũ hơn 15 phút
