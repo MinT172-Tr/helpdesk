@@ -14,7 +14,8 @@
     "public": "powershell -ExecutionPolicy Bypass -File scripts/public-tunnel.ps1",
     "tailscale": "powershell -ExecutionPolicy Bypass -File scripts/tailscale.ps1",
     "hotkey": "powershell -NoProfile -STA -ExecutionPolicy Bypass -File scripts/zalo-hotkey.ps1",
-    "check-easyhrm": "node --disable-warning=ExperimentalWarning scripts/check-easyhrm.js"
+    "check-easyhrm": "node --disable-warning=ExperimentalWarning scripts/check-easyhrm.js",
+    "guide": "node scripts/build-guide.js"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

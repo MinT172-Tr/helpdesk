@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hướng dẫn Helpdesk Notes</title>
+<meta name="description" content="Hướng dẫn sử dụng Helpdesk Notes: ghi việc, đồng bộ easyhrm, tạo nhanh từ Zalo, nhắc việc và thống kê.">
+<meta name="theme-color" content="#0f6f73">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj4KICA8cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjExMiIgZmlsbD0iIzBmNmY3MyIvPgogIDxyZWN0IHg9IjEzNiIgeT0iMTEyIiB3aWR0aD0iMjQwIiBoZWlnaHQ9IjI5NiIgcng9IjI4IiBmaWxsPSIjZjdmNWYwIi8+CiAgPHJlY3QgeD0iMTc2IiB5PSIxNzYiIHdpZHRoPSIxNjAiIGhlaWdodD0iMjAiIHJ4PSIxMCIgZmlsbD0iIzBmNmY3MyIgb3BhY2l0eT0iLjM1Ii8+CiAgPHJlY3QgeD0iMTc2IiB5PSIyMzIiIHdpZHRoPSIxMjgiIGhlaWdodD0iMjAiIHJ4PSIxMCIgZmlsbD0iIzBmNmY3MyIgb3BhY2l0eT0iLjM1Ii8+CiAgPHBhdGggZD0iTTE4NCAzMTZsMzYgMzYgNzYtODQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzBmNmY3MyIgc3Ryb2tlLXdpZHRoPSIzMCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Trang hướng dẫn sử dụng (tách riêng vì CSP của app không cho CSS viết thẳng trong trang) */
+:root {
+  --bg: oklch(0.975 0.008 85); --surface: oklch(0.995 0.004 85); --sunken: oklch(0.955 0.01 85);
+  --text: oklch(0.27 0.025 230); --muted: oklch(0.5 0.02 230); --line: oklch(0.9 0.012 85); --line-strong: oklch(0.84 0.014 85);
+  --accent: oklch(0.5 0.085 195); --accent-soft: oklch(0.94 0.03 195);
+  --amber: oklch(0.47 0.11 60); --amber-soft: oklch(0.95 0.045 80);
+  --red: oklch(0.52 0.17 28); --red-soft: oklch(0.95 0.035 28);
+  --font: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: oklch(0.2 0.012 230); --surface: oklch(0.235 0.014 230); --sunken: oklch(0.18 0.012 230);
+    --text: oklch(0.93 0.01 85); --muted: oklch(0.72 0.015 230); --line: oklch(0.3 0.014 230); --line-strong: oklch(0.38 0.016 230);
+    --accent: oklch(0.74 0.09 190); --accent-soft: oklch(0.3 0.04 195);
+    --amber: oklch(0.85 0.11 75); --amber-soft: oklch(0.32 0.05 70);
+    --red: oklch(0.78 0.13 28); --red-soft: oklch(0.32 0.06 28);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 15.5px/1.7 var(--font); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-underline-offset: 3px; }
+h1, h2, h3 { margin: 0; font-weight: 600; text-wrap: balance; letter-spacing: -0.015em; line-height: 1.25; }
+p { margin: 0 0 12px; }
+ul, ol { margin: 0 0 12px; padding-left: 1.2em; }
+li { margin: 4px 0; }
+li::marker { color: var(--muted); }
+b, strong { font-weight: 600; }
+kbd { font: 600 12.5px/1 var(--font); padding: 3px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: 0 1px 0 var(--line-strong); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 56px; }
+
+/* Đầu trang */
+.hero { max-width: 1120px; margin: 0 auto; padding: 56px 24px 40px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; align-items: end; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--muted); font-size: 14px; margin-bottom: 18px; }
+.brand img { width: 28px; height: 28px; border-radius: 7px; }
+.hero h1 { font-size: clamp(32px, 5vw, 48px); letter-spacing: -0.03em; }
+.hero h1 em { font-style: normal; color: var(--accent); }
+.lead { font-size: 18px; color: var(--muted); max-width: 56ch; margin-top: 14px; }
+.lead b { color: var(--text); }
+.quick { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; min-width: 300px; }
+.quick h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 10px; }
+.quick ol { margin: 0; padding: 0; list-style: none; counter-reset: q; }
+.quick li { counter-increment: q; display: grid; grid-template-columns: 26px 1fr; gap: 8px; margin: 8px 0; font-size: 14.5px; line-height: 1.5; }
+.quick li::before { content: counter(q); width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--surface); font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 1px; }
+
+/* Mục lục */
+nav.toc { position: sticky; top: 24px; align-self: start; font-size: 14px; padding-top: 6px; }
+nav.toc p { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+nav.toc ol { list-style: none; padding: 0; margin: 0; border-left: 1px solid var(--line); }
+nav.toc a { display: block; padding: 5px 0 5px 14px; margin-left: -1px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
+nav.toc a:hover { color: var(--text); }
+nav.toc a.on { color: var(--accent); border-left-color: var(--accent); font-weight: 500; }
+
+main { min-width: 0; padding-bottom: 80px; }
+section { padding: 40px 0 8px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+section:first-child { border-top: 0; padding-top: 8px; }
+.num { font-size: 13px; font-weight: 600; color: var(--accent); letter-spacing: .04em; }
+section > h2 { font-size: 26px; margin: 4px 0 14px; }
+section > p.intro { color: var(--muted); font-size: 16.5px; max-width: 62ch; }
+h3 { font-size: 17px; margin: 24px 0 8px; }
+
+/* Luồng */
+.flow { list-style: none; padding: 0; margin: 20px 0 8px; position: relative; }
+.flow::before { content: ''; position: absolute; left: 17px; top: 18px; bottom: 18px; width: 2px; background: linear-gradient(var(--accent), var(--accent-soft)); border-radius: 2px; }
+.flow li { position: relative; display: grid; grid-template-columns: 36px 1fr; gap: 16px; margin: 0 0 18px; }
+.flow .dot { width: 36px; height: 36px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); color: var(--accent); font-weight: 700; display: grid; place-items: center; z-index: 1; font-size: 14px; }
+.flow b { display: block; font-size: 16px; }
+.flow span { color: var(--muted); }
+.motto { margin: 8px 0 0; padding: 14px 18px; background: var(--accent-soft); border-radius: 12px; font-size: 16px; }
+.motto b { color: var(--accent); }
+
+/* Một ngày */
+.day { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0 6px; }
+.day div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.day time { display: block; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: var(--accent); }
+.day p { margin: 4px 0 0; font-size: 14px; color: var(--muted); line-height: 1.5; }
+
+/* Bảng & khung */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.card h3 { margin-top: 0; font-size: 15.5px; }
+.card ul { margin-bottom: 0; }
+.status { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+.status span { font-size: 13.5px; padding: 4px 12px; border-radius: 999px; background: var(--sunken); border: 1px solid var(--line); }
+.tip { margin: 14px 0; padding: 12px 16px; border-radius: 12px; background: var(--amber-soft); color: var(--text); font-size: 14.5px; }
+.tip b:first-child { color: var(--amber); }
+table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 14.5px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: 0; }
+
+/* Hỏi đáp */
+details { border-bottom: 1px solid var(--line); padding: 12px 0; }
+details summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+details summary::-webkit-details-marker { display: none; }
+details summary::after { content: '+'; color: var(--muted); font-weight: 400; font-size: 20px; line-height: 1; }
+details[open] summary::after { content: '–'; }
+details p, details ul { margin: 8px 0 4px; color: var(--muted); }
+
+footer { color: var(--muted); font-size: 13px; padding: 24px 0 48px; border-top: 1px solid var(--line); }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; padding-top: 32px; }
+  .quick { min-width: 0; }
+  .wrap { grid-template-columns: 1fr; gap: 0; }
+  nav.toc { display: none; }
+  .day { grid-template-columns: 1fr 1fr; }
+  .grid2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .hero, .wrap { padding-left: 16px; padding-right: 16px; }
+  section > h2 { font-size: 22px; }
+}
+@media print {
+  body { font-size: 12.5px; background: #fff; color: #1d2a30; }
+  nav.toc, .noprint { display: none !important; }
+  .wrap { display: block; padding: 0; }
+  .hero { padding: 0 0 18px; }
+  section { break-inside: auto; padding-top: 18px; }
+  .card, .day div, .flow li, details, tr { break-inside: avoid; }
+  details { padding: 6px 0; } details summary::after { content: ''; }
+  details > * { display: block !important; }
+  a { color: inherit; text-decoration: none; }
+  @page { margin: 14mm 14mm; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div>
+    <div class="brand"><img src="data:image/png;base64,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" alt="">Helpdesk Notes · Hướng dẫn sử dụng</div>
+    <h1>Ghi việc vào app, <em>phần còn lại để app lo.</em></h1>
+    <p class="lead">Helpdesk Notes là sổ tay công việc của đội hỗ trợ. Bạn ghi việc ở đây, app <b>tự đồng bộ lên kanban easyhrm</b>, <b>nhắc bạn đúng lúc</b> và cho bạn một <b>bảng tổng kết của riêng mình</b>.</p>
+  </div>
+  <aside class="quick" aria-label="Bắt đầu nhanh">
+    <h3>Bắt đầu trong 3 bước</h3>
+    <ol>
+      <li><span>Mở link app do trưởng nhóm gửi (máy tính hay điện thoại đều được).</span></li>
+      <li><span>Đăng nhập bằng tài khoản <b>hotro.easyhrm.vn</b>, tích <b>Ghi nhớ</b>.</span></li>
+      <li><span>Bấm <b>Bật thông báo</b> trên dải xanh ở đầu trang.</span></li>
+    </ol>
+  </aside>
+</header>
+
+<div class="wrap">
+  <nav class="toc" aria-label="Mục lục">
+    <p>Nội dung</p>
+    <ol>
+      <li><a href="#luong">Luồng làm việc</a></li>
+      <li><a href="#ngay">Một ngày với app</a></li>
+      <li><a href="#dang-nhap">Đăng nhập</a></li>
+      <li><a href="#cong-viec">Công việc</a></li>
+      <li><a href="#zalo">Tạo nhanh từ Zalo</a></li>
+      <li><a href="#lich-hop">Lịch họp</a></li>
+      <li><a href="#du-an">Dự án</a></li>
+      <li><a href="#thong-ke">Thống kê</a></li>
+      <li><a href="#thong-bao">Nhắc việc &amp; thông báo</a></li>
+      <li><a href="#thiet-bi">Dùng trên mọi thiết bị</a></li>
+      <li><a href="#an-toan">Khi easyhrm có sự cố</a></li>
+      <li><a href="#hoi-dap">Hỏi đáp</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <section id="luong">
+      <div class="num">01</div>
+      <h2>Luồng làm việc</h2>
+      <ol class="flow">
+        <li><span class="dot">1</span><div><b>Đăng nhập</b><span>Bằng chính tài khoản easyhrm của bạn.</span></div></li>
+        <li><span class="dot">2</span><div><b>Có việc mới</b><span>App tự lấy ticket được giao cho bạn từ kanban easyhrm — hoặc bạn tự tạo: gõ tay, dán tin nhắn Zalo, dán ảnh chụp đoạn chat (AI tự điền form).</span></div></li>
+        <li><span class="dot">3</span><div><b>Làm việc</b><span>Đổi trạng thái, ghi chú tiến độ, đính kèm ảnh — ngay trong app.</span></div></li>
+        <li><span class="dot">4</span><div><b>Tự đồng bộ easyhrm</b><span>App tự tạo thẻ, cập nhật trạng thái trên kanban. Bạn không cần mở easyhrm.</span></div></li>
+        <li><span class="dot">5</span><div><b>Được nhắc đúng lúc</b><span>Đầu ngày, cuối ngày, ticket đứng yên lâu, việc quá hạn, họp sắp bắt đầu.</span></div></li>
+        <li><span class="dot">6</span><div><b>Xem kết quả</b><span>Tab Thống kê là bảng của riêng bạn.</span></div></li>
+      </ol>
+      <p class="motto"><b>Nhớ một câu:</b> bạn ghi việc vào app — app lo phần easyhrm và nhắc bạn đừng quên.</p>
+    </section>
+
+    <section id="ngay">
+      <div class="num">02</div>
+      <h2>Một ngày làm việc với app</h2>
+      <div class="day">
+        <div><time>8:15</time><p>Thông báo <b>đầu ngày</b>: việc hỗ trợ đang mở, task dự án đang làm, lịch họp hôm nay.</p></div>
+        <div><time>Trong ngày</time><p>Khách nhắn Zalo → copy, dán vào app → kiểm tra, bấm <b>Lưu</b>. Thẻ tự lên easyhrm.</p></div>
+        <div><time>1–2 giờ</time><p>Ticket chưa đổi trạng thái → app <b>nhắc</b> để bạn cập nhật kịp thời.</p></div>
+        <div><time>17:15</time><p>Thông báo <b>cuối ngày</b>: đã xong bao nhiêu, còn lại bao nhiêu, mai làm tiếp gì.</p></div>
+      </div>
+    </section>
+
+    <section id="dang-nhap">
+      <div class="num">03</div>
+      <h2>Đăng nhập</h2>
+      <ul>
+        <li>Dùng đúng <b>tài khoản và mật khẩu hotro.easyhrm.vn</b> — không cần tài khoản mới.</li>
+        <li>Tích <b>"Ghi nhớ"</b>: khi phiên easyhrm hết hạn, app tự đăng nhập lại để đồng bộ không bị gián đoạn. Mật khẩu được mã hoá, chỉ lưu trên máy chủ của app.</li>
+        <li>Mỗi người chỉ thấy <b>việc của mình</b>. App giới hạn tối đa <b>20 người dùng</b>.</li>
+      </ul>
+    </section>
+
+    <section id="cong-viec">
+      <div class="num">04</div>
+      <h2>Tab Công việc — yêu cầu hỗ trợ</h2>
+      <h3>Tạo yêu cầu</h3>
+      <ul>
+        <li>Điền <b>công việc</b>, <b>khách hàng</b>, <b>ưu tiên</b>, <b>hạn xử lý</b>, <b>dự án easyhrm</b> và mô tả.</li>
+        <li>Ô khách hàng <b>tự gợi ý</b> các tên bạn đã nhập và tên dự án trên easyhrm.</li>
+        <li><b>Đính kèm ảnh</b>: bấm nút, dán <kbd>Ctrl</kbd>+<kbd>V</kbd> hoặc kéo thả. App tự nén ảnh cho nhẹ; ảnh lưu trong app 3 tháng (trên easyhrm vẫn còn).</li>
+        <li>Bấm <b>Lưu</b> → app tạo thẻ trên kanban với tiêu đề <i>"Khách hàng - Công việc"</i>.</li>
+        <li>Việc đã có thẻ trên easyhrm? Mở <b>"Gắn vào thẻ đã có"</b> và nhập mã thẻ (vd. DACT-1645).</li>
+      </ul>
+      <h3>Theo dõi và cập nhật</h3>
+      <div class="status"><span>Cần làm</span><span>Đang làm</span><span>Chờ phản hồi</span><span>Đã xong</span></div>
+      <ul>
+        <li>Lọc theo trạng thái, tìm theo tên hoặc khách hàng.</li>
+        <li>Mở một việc để đổi trạng thái, ưu tiên, <b>ghi chú tiến độ</b> và <b>lý do tồn đọng</b> khi bị trễ.</li>
+        <li>Ticket đứng yên ở <i>Cần làm / Đang làm</i> quá <b>1 giờ</b> → nhắc; quá <b>2 giờ</b> → nhắc mức quan trọng.</li>
+      </ul>
+      <h3>Task dự án</h3>
+      <p>Trong khung tạo việc, chuyển sang <b>"Task dự án"</b> để thêm task cho dự án triển khai: chọn dự án, giai đoạn, người được giao và trạng thái.</p>
+    </section>
+
+    <section id="zalo">
+      <div class="num">05</div>
+      <h2>Tạo việc nhanh từ tin nhắn Zalo</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>Tin nhắn chữ</h3>
+          <ul>
+            <li>Copy tin nhắn của khách.</li>
+            <li>Chuyển sang app, bấm <kbd>Ctrl</kbd>+<kbd>V</kbd> (ngoài ô nhập) hoặc <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>.</li>
+            <li>Form tự điền: tiêu đề, khách hàng, ưu tiên, mô tả.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Ảnh chụp đoạn chat</h3>
+          <ul>
+            <li>Chụp màn hình đoạn chat.</li>
+            <li>Dán vào app khi form đang trống.</li>
+            <li><b>AI đọc ảnh</b> và điền form; ảnh được đính kèm luôn để đối chiếu.</li>
+          </ul>
+        </div>
+      </div>
+      <ul>
+        <li>App tự đoán <b>khách hàng</b>: theo mã số thuế từng gặp, tên khách đã có, hoặc tên đơn vị trong tin.</li>
+        <li>Nút <b>"Đọc bằng AI"</b> cho AI đọc lại nội dung mô tả và ảnh đang đính kèm.</li>
+        <li>AI là <b>SDS-AI nội bộ của công ty</b> — dữ liệu khách hàng không ra ngoài.</li>
+      </ul>
+      <p class="tip"><b>Lưu ý:</b> AI có thể đọc sai vài chữ trong ảnh. Luôn kiểm tra lại trước khi bấm Lưu — app không bao giờ tự lưu.</p>
+    </section>
+
+    <section id="lich-hop">
+      <div class="num">06</div>
+      <h2>Tab Lịch họp</h2>
+      <ul>
+        <li>Thêm cuộc họp với giờ, khách hàng, địa điểm hoặc link họp.</li>
+        <li>App <b>nhắc trước giờ họp</b>; bấm thông báo để mở lịch họp trong app.</li>
+        <li>Họp xong, app nhắc bạn <b>ghi biên bản</b>.</li>
+      </ul>
+    </section>
+
+    <section id="du-an">
+      <div class="num">07</div>
+      <h2>Tab Dự án — Quản trị dự án easyhrm</h2>
+      <p>App tự đọc dự án triển khai từ easyhrm khoảng 30 phút một lần. Hàng ô màu đầu trang cho biết tình hình ngay:</p>
+      <table>
+        <thead><tr><th>Ô</th><th>Màu</th><th>Ý nghĩa</th></tr></thead>
+        <tbody>
+          <tr><td>Dự án đang chạy</td><td><i class="sw" style="background:#0f7d7a"></i>Teal</td><td>Số dự án đang triển khai / tổng số</td></tr>
+          <tr><td>Dự án quá hạn · Task vướng mắc</td><td><i class="sw" style="background:#c44037"></i>Đỏ</td><td>Cần xem ngay</td></tr>
+          <tr><td>Giai đoạn trễ hạn</td><td><i class="sw" style="background:#dc932e"></i>Cam</td><td>Nên đôn đốc</td></tr>
+          <tr><td>Task của tôi chưa xong</td><td><i class="sw" style="background:#257de0"></i>Xanh dương</td><td>Việc được giao cho bạn</td></tr>
+          <tr><td>Ô nào bằng 0</td><td><i class="sw" style="background:#318454"></i>Xanh lá</td><td>"Không có — tốt"</td></tr>
+        </tbody>
+      </table>
+      <ul>
+        <li>Danh sách <b>task được giao cho bạn</b>: đổi trạng thái hoặc thêm task ngay trong app, app tự đẩy lên easyhrm.</li>
+        <li>Bấm vào một dự án để xem các giai đoạn và task.</li>
+      </ul>
+    </section>
+
+    <section id="thong-ke">
+      <div class="num">08</div>
+      <h2>Tab Thống kê — bảng của riêng bạn</h2>
+      <ul>
+        <li>Tên bạn, tuần hiện tại và con số lớn <b>"việc đang chờ bạn"</b> (hỗ trợ + task dự án).</li>
+        <li><b>Cần chú ý</b>: quá hạn, vướng mắc, ticket đứng yên, họp còn lại — bấm vào là tới đúng chỗ.</li>
+        <li>Chỉ số: việc xong tuần này (so với tuần trước), yêu cầu đang mở, task đang làm, thời gian xử lý trung bình.</li>
+        <li>Biểu đồ <b>14 ngày</b> tạo mới / hoàn thành (rê chuột để xem số), tiến độ task theo dự án, việc sắp đến hạn, khách hàng nhiều việc nhất.</li>
+      </ul>
+    </section>
+
+    <section id="thong-bao">
+      <div class="num">09</div>
+      <h2>Nhắc việc &amp; thông báo</h2>
+      <table>
+        <thead><tr><th>Lúc nào</th><th>Nội dung</th></tr></thead>
+        <tbody>
+          <tr><td><b>8:15</b> (thứ 2 – thứ 7)</td><td>Đầu ngày: việc hỗ trợ đang mở, task dự án đang làm, lịch họp hôm nay. Có việc quá hạn thì thêm dòng ‼.</td></tr>
+          <tr><td><b>17:15</b> (thứ 2 – thứ 7)</td><td>Cuối ngày: đã xong bao nhiêu, còn lại bao nhiêu, ngày mai làm tiếp việc gì, có họp không.</td></tr>
+          <tr><td>Khi có chuyện</td><td>Ticket mới được giao, ticket đứng yên lâu, việc quá hạn / đến hạn, họp sắp bắt đầu.</td></tr>
+        </tbody>
+      </table>
+      <h3>Bật thông báo (mỗi máy 1 lần)</h3>
+      <ol>
+        <li>Bấm <b>Bật thông báo</b> trên dải xanh đầu trang (hoặc bấm chuông → <b>Bật thông báo trên thiết bị này</b>).</li>
+        <li>Trình duyệt hỏi → chọn <b>Cho phép</b>.</li>
+        <li>Một thông báo thử hiện ra ở góc màn hình là xong.</li>
+      </ol>
+      <ul>
+        <li>Thông báo hiện ở góc màn hình <b>kể cả khi đã tắt app</b>, miễn Chrome/Edge còn chạy nền (mặc định trên Windows).</li>
+        <li>Bấm thông báo → mở đúng việc trong app. Cảnh báo tồn đọng chỉ gửi trong giờ làm (7h–20h).</li>
+        <li><b>Chuông</b> trên thanh đầu trang tổng hợp mọi cảnh báo; số trên biểu tượng app ở taskbar cho biết còn bao nhiêu việc.</li>
+      </ul>
+    </section>
+
+    <section id="thiet-bi">
+      <div class="num">10</div>
+      <h2>Dùng trên mọi thiết bị</h2>
+      <ul>
+        <li>Mở bằng <b>link</b> trên máy tính hoặc điện thoại — không cần cài gì.</li>
+        <li>Muốn có cửa sổ và biểu tượng riêng: bấm <b>Cài app</b> trên thanh đầu trang (Chrome/Edge).</li>
+        <li>Trên điện thoại khó dán ảnh: bấm <b>Đính kèm ảnh</b> → chọn ảnh chụp đoạn chat → <b>Đọc bằng AI</b>.</li>
+      </ul>
+    </section>
+
+    <section id="an-toan">
+      <div class="num">11</div>
+      <h2>Khi easyhrm có sự cố</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>easyhrm chậm hoặc tạm sập</h3>
+          <ul>
+            <li>App vẫn dùng bình thường: tạo, sửa việc, nhắc việc, thống kê.</li>
+            <li>Việc mới ở trạng thái <b>chờ đồng bộ</b> và tự đẩy lên khi easyhrm ổn lại.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>easyhrm đổi giao diện</h3>
+          <ul>
+            <li>App tự phát hiện, <b>tạm dừng ghi</b> để không ghi sai, hiện dải cảnh báo vàng.</li>
+            <li>Khi easyhrm ổn, app tự đồng bộ tiếp — bạn không cần làm gì.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="hoi-dap">
+      <div class="num">12</div>
+      <h2>Hỏi đáp</h2>
+      <details><summary>Đăng nhập báo "chưa được cấp quyền" hoặc "đã đủ 20 người dùng"?</summary><p>App đang đủ số người tối đa. Liên hệ người quản trị app để được thêm chỗ.</p></details>
+      <details><summary>Không nhận được thông báo?</summary>
+        <ul>
+          <li>Kiểm tra đã bấm <b>Bật thông báo</b> trên máy này chưa (chuông hiện "Đã bật thông báo trên thiết bị này").</li>
+          <li>Trình duyệt chặn: bấm biểu tượng ổ khoá cạnh địa chỉ trang → Thông báo → Cho phép, rồi tải lại trang.</li>
+          <li>Windows đang bật <b>Không làm phiền (Focus)</b> sẽ ẩn thông báo.</li>
+        </ul>
+      </details>
+      <details><summary>Có cần mở trang kanban easyhrm không?</summary><p>Không. App tự vào kanban bằng tài khoản của bạn để đồng bộ. Bạn chỉ cần làm việc trong app.</p></details>
+      <details><summary>Việc tạo trong app không thấy trên easyhrm?</summary><p>Xem chấm trạng thái đồng bộ ở góc thẻ việc: đang chờ, đang đồng bộ hay lỗi. Lỗi thường do phiên easyhrm hết hạn — đăng xuất rồi đăng nhập lại (nhớ tích "Ghi nhớ").</p></details>
+      <details><summary>Ghi chú tiến độ có lên easyhrm không?</summary><p>Không. Ghi chú chỉ lưu trong app; easyhrm nhận tiêu đề, mô tả, khách hàng, ưu tiên, trạng thái và ảnh đính kèm.</p></details>
+      <details><summary>AI đọc sai nội dung?</summary><p>Sửa trực tiếp trong form trước khi bấm Lưu. AI chỉ gợi ý, không bao giờ tự lưu.</p></details>
+    </section>
+
+    <footer>Helpdesk Notes · Hướng dẫn sử dụng cho đội hỗ trợ. Mọi thắc mắc, liên hệ người quản trị app.</footer>
+  </main>
+</div>
+
+<script>
+// Đánh dấu mục đang đọc trong mục lục
+(() => {
+  const links = [...document.querySelectorAll('nav.toc a')];
+  if (!('IntersectionObserver' in window) || !links.length) return;
+  const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
+  const io = new IntersectionObserver(entries => {
+    for (const e of entries) if (e.isIntersecting) {
+      links.forEach(a => a.classList.remove('on'));
+      byId.get(e.target.id)?.classList.add('on');
+    }
+  }, { rootMargin: '-20% 0px -70% 0px' });
+  document.querySelectorAll('main section[id]').forEach(s => io.observe(s));
+})();
+// In / xuất PDF: mở hết phần hỏi đáp
+addEventListener('beforeprint', () => document.querySelectorAll('details').forEach(d => d.open = true));
+</script>
+</body>
+</html>
