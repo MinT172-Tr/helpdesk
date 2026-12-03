@@ -79,9 +79,11 @@ async function syncUser(browser, userId, ids) {
       db.setSync(id, { sync_status: 'syncing', sync_error: null });
       try {
         task.files = unsyncedFiles(userId, id);
+        task.reasons = db.unsyncedReasons(id);
         const r = await pushTask(page, task, auth, {
           onCreated: (title, fileIds = []) => { db.setSync(id, { remote_created: 1, remote_title: title }); markFilesSynced(fileIds); },
           onFilesSynced: ids => markFilesSynced(ids),
+          onReasonsSynced: ids => db.markReasonsSynced(ids),
           onRef: ref => db.setSync(id, { remote_ref: ref }),
         });
         const fields = { sync_status: 'synced', sync_error: null, remote_ref: r.ref, synced_at: new Date().toLocaleString('sv-SE') };

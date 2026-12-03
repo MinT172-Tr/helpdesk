@@ -572,6 +572,45 @@ async function findCreatedCode(page, task) {
  *  - Có mã → mở thẻ: lần đầu gắn thì lấy tiêu đề/cấp độ từ easyhrm về; sau đó đẩy trạng thái + cấp độ.
  * Trả về { ref, remoteTitle, pull: {title?, priority?} }.
  */
+// Tab "Thảo luận" trong khung chi tiết thẻ (khác tab "🔒 Thảo luận với kỹ thuật")
+const discussionTab = page => page.locator('button:visible').filter({ hasText: /^\s*Thảo luận\s*\d*\s*$/ }).first();
+async function discussionBox(page) {
+  const byHint = page.locator('textarea[placeholder*="phản hồi" i]:visible');
+  return (await byHint.count()) ? byHint.last() : page.locator('textarea:visible').last();
+}
+const pageText = page => page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
+
+/** Đăng từng câu vào tab Thảo luận của thẻ đang mở. Câu đã có trong luồng thì bỏ qua (chạy lại không đăng trùng). */
+async function postDiscussion(page, messages) {
+  const tab = discussionTab(page);
+  if (!(await tab.count())) {
+    await snapshot(page, 'thao-luan');
+    throw new LayoutChanged('tab Thảo luận', 'không thấy tab "Thảo luận" trong chi tiết thẻ');
+  }
+  await tab.click();
+  await settle(page);
+  for (const msg of messages) {
+    const probe = msg.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if ((await pageText(page)).includes(probe)) continue;
+    const box = await discussionBox(page);
+    if (!(await box.count())) {
+      await snapshot(page, 'thao-luan');
+      throw new LayoutChanged('tab Thảo luận', 'không thấy ô nhập phản hồi');
+    }
+    await box.fill(msg);
+    const send = page.locator('button:visible').filter({ hasText: /^\s*Gửi\b/ }).last();
+    if (await send.count()) await send.click();
+    else await box.press('Enter');
+    try {
+      await page.waitForFunction(p => document.body.innerText.replace(/\s+/g, ' ').includes(p), probe, { timeout: 15000 });
+    } catch {
+      await snapshot(page, 'thao-luan');
+      throw new Error('Đã gửi lý do vào Thảo luận nhưng chưa thấy hiện lên — sẽ thử lại');
+    }
+    await settle(page);
+  }
+}
+
 export async function pushTask(page, task, auth, hooks = {}) {
   await gotoKanban(page, auth);
   let ref = task.remote_ref;
@@ -605,6 +644,13 @@ export async function pushTask(page, task, auth, hooks = {}) {
   if (pendingFiles.length) {
     await attachToDrawer(page, pendingFiles);
     await hooks.onFilesSynced?.(pendingFiles.map(f => f.id));
+  }
+  // Lý do chưa hoàn thành → đăng vào tab "Thảo luận" (trước khi đổi trạng thái, thẻ hoàn thành có thể bị khoá)
+  if (task.reasons?.length) {
+    await postDiscussion(page, task.reasons.map(r => r.text));
+    await hooks.onReasonsSynced?.(task.reasons.map(r => r.id));
+    await page.locator('button:visible').filter({ hasText: /^\s*Chi tiết\s*$/ }).first().click();
+    await settle(page);
   }
   const wantStatus = STATUS_TO_REMOTE[task.status];
   const alreadyDone = task.status === 'done' && DONE_REMOTE.includes(remote.status);

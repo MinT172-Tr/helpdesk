@@ -73,6 +73,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS late_reasons (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   UNIQUE (task_id, day)
 )`); // lý do tồn đọng: việc hỗ trợ phải xong trong ngày, qua ngày phải ghi lý do
+addColumn('late_reasons', 'synced', 'INTEGER NOT NULL DEFAULT 0'); // 1 = đã gửi vào tab "Thảo luận" của thẻ easyhrm
+db.exec("UPDATE late_reasons SET synced = 1 WHERE synced = 0 AND day < date('now','localtime','-7 days')"); // lý do cũ trước khi có tính năng: không gửi bù
 db.exec(`CREATE TABLE IF NOT EXISTS ignored_refs (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   ref TEXT NOT NULL,
@@ -254,11 +256,19 @@ export function addLateReason(userId, taskId, reason) {
   if (!t) return null;
   const today = isoToday();
   db.prepare(`INSERT INTO late_reasons (user_id, task_id, day, reason) VALUES (?,?,?,?)
-    ON CONFLICT(task_id, day) DO UPDATE SET reason = excluded.reason, created_at = datetime('now','localtime')`).run(userId, taskId, today, text);
+    ON CONFLICT(task_id, day) DO UPDATE SET reason = excluded.reason, synced = 0, created_at = datetime('now','localtime')`).run(userId, taskId, today, text);
   // Ghi vào nhật ký xử lý để dễ theo dõi
   db.prepare('INSERT INTO task_notes (task_id, content) VALUES (?, ?)').run(taskId, `Lý do tồn đọng ngày ${today.split('-').reverse().join('/')}: ${text}`);
+  // Đẩy lý do lên tab "Thảo luận" của thẻ trên easyhrm ở lượt đồng bộ tới
+  db.prepare("UPDATE tasks SET sync_status = 'pending' WHERE id = ?").run(taskId); // đang đồng bộ thì sync.js giữ 'pending' để chạy lại
   return getTask(userId, taskId);
 }
+
+/** Lý do chưa gửi lên easyhrm, kèm câu sẽ đăng vào tab Thảo luận. */
+export const unsyncedReasons = taskId =>
+  db.prepare('SELECT id, day, reason FROM late_reasons WHERE task_id = ? AND synced = 0 ORDER BY day').all(taskId)
+    .map(r => ({ id: r.id, text: `Lý do chưa hoàn thành ngày ${r.day.split('-').reverse().join('/')}: ${r.reason}` }));
+export const markReasonsSynced = ids => { for (const id of ids) db.prepare('UPDATE late_reasons SET synced = 1 WHERE id = ?').run(id); };
 
 export const lateReasons = (userId, taskId) =>
   db.prepare('SELECT day, reason, created_at FROM late_reasons WHERE user_id = ? AND task_id = ? ORDER BY day DESC').all(userId, taskId);
