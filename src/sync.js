@@ -1,7 +1,7 @@
 // Hàng đợi đồng bộ: chạy tuần tự, mỗi người dùng 1 phiên trình duyệt riêng.
 import * as db from './db.js';
 import notifier from 'node-notifier';
-import { launch, openUserPage, gotoKanban, readProjects, pushTask, scanHelpdesk } from './easyhrm.js';
+import { launch, openUserPage, gotoKanban, readProjects, pushTask, scanHelpdesk, lookupCards } from './easyhrm.js';
 import { decrypt } from './secret.js';
 import { unsyncedFiles, markFilesSynced } from './files.js';
 import { canWrite } from './uihealth.js';
@@ -32,9 +32,23 @@ export function pullHelpdesk(userId) {
   enqueue();
 }
 
+// Việc đang mở mà lượt quét không thấy thẻ → tìm riêng từng thẻ theo tiêu đề (tối đa LOOKUP_MAX thẻ/lượt,
+// xoay vòng: thẻ lâu chưa được tìm nhất đi trước), để thẻ đã Hoàn thành từ lâu không bị kẹt ở "đang làm".
+const LOOKUP_MAX = 15;
+const lookedAt = new Map(); // task id → lần tìm gần nhất
+async function findMissing(page, userId, cards) {
+  const seen = new Set(cards.map(c => c.code));
+  const missing = db.openLinkedTasks(userId).filter(t => !seen.has(t.remote_ref))
+    .sort((a, b) => (lookedAt.get(a.id) || 0) - (lookedAt.get(b.id) || 0))
+    .slice(0, LOOKUP_MAX);
+  for (const t of missing) lookedAt.set(t.id, Date.now());
+  return lookupCards(page, missing.map(t => ({ code: t.remote_ref, title: t.remote_title || t.title, project: t.project })));
+}
+
 async function pullUser(page, user, auth) {
   try {
     const cards = await scanHelpdesk(page, auth);
+    cards.push(...await findMissing(page, user.id, cards).catch(e => { console.warn('[sync] tìm thẻ thiếu:', e.message); return []; }));
     const r = db.applyRemoteCards(user.id, cards, user.display_name);
     syncState.lastPull[user.id] = { at: new Date().toISOString(), scanned: cards.length, updated: r.updated.length, imported: r.imported.length };
     // Đã bật thông báo đẩy → gửi tới mọi thiết bị của người đó; chưa bật → thông báo Windows nếu đang dùng app trên máy chạy server

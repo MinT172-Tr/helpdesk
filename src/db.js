@@ -345,6 +345,9 @@ export function applyRemoteCards(userId, cards, me) {
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   return { updated, imported };
 }
+/** Việc đang mở đã gắn thẻ easyhrm và không có thay đổi chờ đẩy (để đối chiếu với kanban). */
+export const openLinkedTasks = userId => db.prepare(`SELECT id, remote_ref, remote_title, title, project FROM tasks
+  WHERE user_id = ? AND status != 'done' AND remote_ref IS NOT NULL AND sync_status = 'synced'`).all(userId);
 export const setPullError = (userId, msg) => db.prepare('UPDATE users SET hd_error = ? WHERE id = ?').run(msg, userId);
 
 // ---------- Sync (nội bộ, không qua API) ----------

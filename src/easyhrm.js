@@ -356,6 +356,32 @@ export async function scanHelpdesk(page, auth, { days = 90, extraPages = 2 } = {
   return [...all.values()];
 }
 
+/**
+ * Thẻ đã gắn với việc đang mở trong app nhưng lượt quét không thấy (thường đã Hoàn thành từ lâu, nằm sâu trong cột
+ * nên không được tải): lọc kanban theo tiêu đề để đọc đúng cột hiện tại của từng thẻ.
+ * wanted: [{ code, title, project }]. Trả về các thẻ tìm được (cùng dạng với scanHelpdesk).
+ */
+export async function lookupCards(page, wanted) {
+  if (!wanted.length) return [];
+  await widenDateRange(page, 90);
+  const projects = await readProjects(page);
+  const found = [];
+  try {
+    for (const w of wanted) {
+      const order = w.project && projects.includes(w.project) ? [w.project] : projects.length ? projects : [null];
+      for (const p of order) {
+        await selectProjectFilter(page, p);
+        await searchTitle(page, String(w.title || '').slice(0, 80));
+        const hit = (await readCardsSettled(page, p)).cards.find(c => c.code === w.code);
+        if (hit) { found.push(hit); break; }
+      }
+    }
+  } finally {
+    await searchTitle(page, '').catch(() => {});
+  }
+  return found;
+}
+
 /** Tìm thẻ theo mã trên kanban (thử từng dự án, nới khoảng ngày, cuộn để tải thêm). */
 async function findCard(page, code, { titleHint, project } = {}) {
   await widenDateRange(page);
