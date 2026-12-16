@@ -70,6 +70,19 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
 - Yêu cầu: server ra được internet (tới dịch vụ đẩy của Google, Microsoft…). Nội dung thông báo được mã hoá đầu cuối.
 - Khoá gửi thông báo nằm ở `data/vapid.json`. **Khi chuyển server, mang theo file này** để các máy không phải bật lại.
 
+## Tab Đội nhóm (cho quản lý)
+- Bật bằng `MANAGERS=minhnn,...` trong `.env` (tài khoản easyhrm, cách nhau dấu phẩy). Chỉ những tài khoản này thấy tab **Đội nhóm**.
+- Mỗi người một dòng, người cần đôn đốc lên đầu:
+  - hỗ trợ đang mở, **tồn đọng** (qua ngày chưa xong) và số việc chưa ghi lý do;
+  - ticket đứng yên quá 1 giờ;
+  - task dự án đang mở, quá hạn / sắp hạn (≤ 3 ngày), vướng mắc;
+  - số việc xong hôm nay và tuần này;
+  - lần cuối mở app.
+- Bấm vào một dòng để xem danh sách việc cần chú ý của người đó.
+- **Nhắc:** gửi thông báo đẩy "Nhắc việc từ <tên bạn>" tới mọi máy đã bật thông báo của người đó. Để trống lời nhắc thì app tự soạn theo việc tồn đọng. Mỗi người tối đa 1 lần / 5 phút.
+  - Người chưa bấm **Bật thông báo** trên máy nào thì không nhận được lời nhắc (nút Nhắc bị mờ).
+  - **Nhắc người còn tồn đọng:** gửi cho mọi người có việc cần chú ý (trừ chính bạn).
+
 ## Khi easyhrm đổi giao diện
 easyhrm (Blazor Server) không có API đọc ticket, nên app đọc và ghi bằng cách thao tác trang web. Để không bị hỏng khi easyhrm đổi giao diện:
 - **Đọc linh hoạt:** app dựa vào những thứ ít thay đổi, như mã thẻ `ABC-123`, tên cột "Yêu cầu mới / Đã tiếp nhận / Hoàn thành", nhãn cấp độ, nhãn ô… Khi class CSS đổi, app tự chuyển sang cách đọc dự phòng. Đã thử: xoá toàn bộ class trên trang, vẫn đọc đúng 31/31 thẻ.

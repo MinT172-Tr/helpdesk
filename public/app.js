@@ -716,6 +716,7 @@ function refresh() {
   window.loadAlerts?.();
   if (view === 'projects') return window.loadPm?.();
   if (view === 'meetings') return window.loadMeetings?.();
+  if (view === 'team') return window.loadTeam?.();
   return view === 'tasks' ? loadTasks() : loadDashboard();
 }
 
@@ -850,6 +851,7 @@ navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type ===
 
 function showApp(me) {
   $('#whoami').textContent = me.username;
+  $('#tabTeam').classList.toggle('hidden', !me.manager);
   updateGreeting();
   $('#loginScreen').classList.add('hidden');
   $('#app').classList.remove('hidden');

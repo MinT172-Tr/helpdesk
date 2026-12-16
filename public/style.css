@@ -718,3 +718,25 @@ body[data-view="dashboard"] .greeting { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Đội nhóm (quản lý) ---------- */
+.team-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.team-table { font-variant-numeric: tabular-nums; }
+.team-table th.r, .team-table td.r { text-align: right; }
+.team-table .xs { font-size: var(--fs-xs); margin-top: 2px; }
+.team-table .tn-bad { color: var(--danger); }
+.team-table .tn-warn { color: var(--attention-text); }
+.team-row { cursor: pointer; }
+.team-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.team-row.open td { background: var(--sunken); }
+.team-name { font-weight: 600; }
+.team-detail td { background: var(--sunken); border-top: 0; padding-top: 0; }
+.team-items { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: 6px; }
+.team-items li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.team-nudge { display: flex; gap: var(--s2); }
+.team-nudge input { flex: 1; min-width: 0; }
+@media (max-width: 760px) {
+  .team-table th:nth-child(4), .team-table td:nth-child(4),
+  .team-table th:nth-child(7), .team-table td:nth-child(7) { display: none; }
+  .team-table .team-detail td { display: table-cell; }
+}

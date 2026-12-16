@@ -1,7 +1,7 @@
 ﻿// Service worker tá»‘i giáº£n: cho phÃ©p cÃ i app (PWA) vÃ  má»Ÿ Ä‘Æ°á»£c giao diá»‡n khi máº¡ng cháº­p chá»n.
 // KhÃ´ng bao giá» cache /api (dá»¯ liá»‡u cÃ¡ nhÃ¢n, luÃ´n láº¥y má»›i).
-const CACHE = 'hn-shell-v27';
-const SHELL = ['/', '/style.css', '/app.js', '/pm.js', '/meetings.js', '/alerts.js', '/manifest.webmanifest', '/icons/icon.svg'];
+const CACHE = 'hn-shell-v28';
+const SHELL = ['/', '/style.css', '/app.js', '/pm.js', '/meetings.js', '/alerts.js', '/team.js', '/manifest.webmanifest', '/icons/icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

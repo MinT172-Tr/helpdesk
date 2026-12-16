@@ -49,6 +49,7 @@
       <button class="tab" data-view="meetings">Lịch họp</button>
       <button class="tab" data-view="projects">Dự án</button>
       <button class="tab" data-view="dashboard">Thống kê</button>
+      <button class="tab hidden" data-view="team" id="tabTeam">Đội nhóm</button>
     </nav>
     <div class="sync" id="syncBadge" title="Trạng thái đồng bộ lên hotro.easyhrm.vn"><i></i><span>…</span></div>
     <div class="bell-wrap">
@@ -317,6 +318,23 @@
     </section>
     <div class="viz-tip hidden" id="vizTip" role="tooltip"></div>
   </main>
+
+  <main id="view-team" class="view hidden">
+    <section class="section-head">
+      <div>
+        <h2>Đội nhóm</h2>
+        <p class="muted small" id="teamNote">…</p>
+      </div>
+      <div class="team-actions">
+        <button id="teamRemindAll" class="btn">Nhắc người còn tồn đọng</button>
+        <button id="teamRefresh" class="btn ghost"><svg><use href="#i-refresh"/></svg> Làm mới</button>
+      </div>
+    </section>
+    <section class="tiles" id="teamKpis"></section>
+    <section class="block">
+      <div id="teamTable" class="sheet"></div>
+    </section>
+  </main>
 </div>
 
 <dialog id="pmDetail" class="wide">
@@ -446,5 +464,6 @@
 <script src="pm.js"></script>
 <script src="meetings.js"></script>
 <script src="alerts.js"></script>
+<script src="team.js"></script>
 </body>
 </html>

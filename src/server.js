@@ -20,6 +20,7 @@ import { pmPull, pmPush, pmState } from './pm.js';
 import * as mt from './meetings.js';
 import * as files from './files.js';
 import { aiEnabled, extractTicket } from './ai.js';
+import * as team from './team.js';
 
 const PORT = Number(process.env.PORT || 5080);
 // Mặc định chỉ localhost. Đặt HOST=0.0.0.0 để đồng nghiệp trong mạng LAN dùng chung (nên đặt sau HTTPS).
@@ -188,7 +189,7 @@ app.post('/api/auth/login', wrap(async (req, res) => {
   refreshProjects(user.id);
   pullHelpdesk(user.id);
   if (!user.pm_pulled_at) pmPull(user.id);
-  res.json({ username: user.username, remember: Boolean(user.password_enc) });
+  res.json({ username: user.username, remember: Boolean(user.password_enc), manager: team.isManager(user) });
 }));
 
 app.post('/api/auth/logout', (req, res) => {
@@ -254,6 +255,7 @@ app.use('/api', (req, res, next) => {
   const user = token && db.sessionUser(hashToken(token));
   if (!user || !isAllowed(user.username)) return res.status(401).json({ error: 'Chưa đăng nhập' });
   req.user = user;
+  team.touchSeen(user.id);
   // Ghi nhận tài khoản đang dùng app trên chính máy này → chỉ người đó nhận thông báo Windows
   if (isLocalRequest(req) && Date.now() - (localSeen.get(user.id) || 0) > 60_000) {
     localSeen.set(user.id, Date.now());
@@ -265,6 +267,16 @@ app.use('/api', (req, res, next) => {
 app.get('/api/auth/me', (req, res) => res.json({
   username: req.user.username, remember: Boolean(req.user.password_enc),
   desktop: db.desktopUser()?.id === req.user.id, // máy này đang nhận thông báo Windows cho tài khoản này
+  manager: team.isManager(req.user),
+}));
+
+// ---------- Đội nhóm (chỉ tài khoản trong MANAGERS) ----------
+const managerOnly = (req, res, next) => (team.isManager(req.user) ? next() : res.status(403).json({ error: 'Chỉ quản lý mới xem được bảng đội nhóm' }));
+app.get('/api/team', managerOnly, wrap((req, res) => res.json(team.overview(activeUsers()))));
+app.post('/api/team/:id/remind', managerOnly, wrap(async (req, res) => {
+  const target = activeUsers().find(u => u.id === idOf(req));
+  if (!target) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
+  res.json(await team.nudge(req.user, target, req.body?.note));
 }));
 
 app.get('/api/events', (req, res) => {
