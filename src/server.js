@@ -21,6 +21,7 @@ import * as mt from './meetings.js';
 import * as files from './files.js';
 import { aiEnabled, extractTicket } from './ai.js';
 import * as team from './team.js';
+import * as zalo from './zalo.js';
 
 const PORT = Number(process.env.PORT || 5080);
 // Mặc định chỉ localhost. Đặt HOST=0.0.0.0 để đồng nghiệp trong mạng LAN dùng chung (nên đặt sau HTTPS).
@@ -247,6 +248,9 @@ function isLocalRequest(req) {
   return direct && !h['x-forwarded-for'] && !h['x-forwarded-proto'] && !h['cf-connecting-ip']
     && !h['tailscale-user-login'] && !h['tailscale-funnel-request'];
 }
+
+// Bot Zalo (nhóm nội bộ): không dùng phiên đăng nhập, xác thực bằng header bí mật X-Bot-Api-Secret-Token
+app.post('/webhook/zalo', zalo.webhook);
 
 // Mọi /api phía dưới cần đăng nhập
 const localSeen = new Map(); // userId → lần ghi gần nhất (giảm ghi DB)

@@ -9,7 +9,7 @@ import { hasPush, sendToUser } from './push.js';
 
 export const PAUSED_MSG = 'Tạm dừng đồng bộ: giao diện easyhrm vừa thay đổi — việc vẫn lưu trong app, sẽ tự đồng bộ khi ổn';
 /** server.js gán: chạy kiểm tra giao diện easyhrm khi đồng bộ gặp lỗi (có giãn cách). */
-export const syncHooks = { suspect: () => {} };
+export const syncHooks = { suspect: () => {}, pushed: () => {}, pushFailed: () => {} };
 
 let running = false;
 let again = false;
@@ -36,13 +36,30 @@ export function pullHelpdesk(userId) {
 // xoay vòng: thẻ lâu chưa được tìm nhất đi trước), để thẻ đã Hoàn thành từ lâu không bị kẹt ở "đang làm".
 const LOOKUP_MAX = 15;
 const lookedAt = new Map(); // task id → lần tìm gần nhất
+const missCount = new Map(); // task id → số lần tìm riêng liên tiếp không thấy
+const GONE_AFTER = 2;
 async function findMissing(page, userId, cards) {
   const seen = new Set(cards.map(c => c.code));
   const missing = db.openLinkedTasks(userId).filter(t => !seen.has(t.remote_ref))
     .sort((a, b) => (lookedAt.get(a.id) || 0) - (lookedAt.get(b.id) || 0))
     .slice(0, LOOKUP_MAX);
   for (const t of missing) lookedAt.set(t.id, Date.now());
-  return lookupCards(page, missing.map(t => ({ code: t.remote_ref, title: t.remote_title || t.title, project: t.project })));
+  const found = await lookupCards(page, missing.map(t => ({ code: t.remote_ref, title: t.remote_title || t.title, project: t.project })));
+  // Thẻ đã bị xoá trên easyhrm: tìm riêng nhiều lượt liên tiếp vẫn không thấy (thẻ còn trong 80 ngày gần đây,
+  // nằm trong khoảng ngày đã nới) → gỡ khỏi app để không báo "chưa hoàn thành" mãi.
+  const got = new Set(found.map(c => c.code));
+  for (const t of missing) {
+    if (got.has(t.remote_ref)) { missCount.delete(t.id); continue; }
+    const n = (missCount.get(t.id) || 0) + 1;
+    missCount.set(t.id, n);
+    const ageDays = (Date.now() - new Date(String(t.created_at).replace(' ', 'T')).getTime()) / 86_400_000;
+    if (n >= GONE_AFTER && ageDays <= 80) {
+      db.deleteTask(userId, t.id);
+      missCount.delete(t.id);
+      console.log(`[sync] thẻ ${t.remote_ref} không còn trên easyhrm (đã xoá?) → gỡ khỏi app`);
+    }
+  }
+  return found;
 }
 
 async function pullUser(page, user, auth) {
@@ -108,9 +125,11 @@ async function syncUser(browser, userId, ids) {
         if (db.getTask(userId, id)?.sync_status !== 'syncing') delete fields.sync_status;
         db.setSync(id, fields);
         db.markNotesSynced(id);
+        if (task.origin === 'zalo' && r.ref) Promise.resolve(syncHooks.pushed(task, r.ref)).catch(e => console.warn('[zalo]', e.message));
       } catch (e) {
         const msg = String(e.message || e).split('\n')[0].slice(0, 300);
         db.setSync(id, { sync_status: 'error', sync_error: msg });
+        if (task.origin === 'zalo') Promise.resolve(syncHooks.pushFailed(task)).catch(() => {});
         syncState.errors[userId] = msg;
         syncHooks.suspect(e);
       }

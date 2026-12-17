@@ -15,7 +15,8 @@
     "tailscale": "powershell -ExecutionPolicy Bypass -File scripts/tailscale.ps1",
     "hotkey": "powershell -NoProfile -STA -ExecutionPolicy Bypass -File scripts/zalo-hotkey.ps1",
     "check-easyhrm": "node --disable-warning=ExperimentalWarning scripts/check-easyhrm.js",
-    "guide": "node scripts/build-guide.js"
+    "guide": "node scripts/build-guide.js",
+    "zalo": "node --disable-warning=ExperimentalWarning scripts/zalo-setup.js"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

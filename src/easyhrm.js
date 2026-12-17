@@ -554,6 +554,18 @@ async function createCard(page, task, onSubmitted) {
     await projSel.selectOption({ label });
   }
   await f.priority.selectOption({ label: PRIORITY_TO_REMOTE[task.priority] });
+  // Yêu cầu từ bot Zalo: để trống người phụ trách (form mặc định là người tạo) — ai nhận việc thì vào easyhrm tự nhận
+  let assignSel = null;
+  if (task.origin === 'zalo') {
+    assignSel = await firstPresent(modal.locator('select').filter({ has: page.locator('option', { hasText: 'Chọn nhân viên' }) }));
+    const none = assignSel ? (await assignSel.locator('option').allTextContents()).find(o => /Chọn nhân viên/.test(o)) : null;
+    if (!none) {
+      await snapshot(page, 'form-tao');
+      await closeForm(page, modal);
+      throw new LayoutChanged('form tạo yêu cầu', 'không thấy ô "Người phụ trách" với lựa chọn "— Chọn nhân viên —"');
+    }
+    await assignSel.selectOption({ label: none });
+  }
   const desc = remoteDescription(task);
   if (desc) await f.description.fill(desc);
   // Đọc lại form trước khi Lưu: nếu easyhrm đổi bố cục khiến điền nhầm ô thì huỷ, không tạo thẻ sai
@@ -561,6 +573,7 @@ async function createCard(page, task, onSubmitted) {
   if ((await f.title.inputValue()).trim() !== title) wrong.push('tiêu đề');
   if ((await selectedText(f.priority)) !== PRIORITY_TO_REMOTE[task.priority]) wrong.push('cấp độ');
   if (projSel && cleanProject((await selectedText(projSel)) || '') !== task.project) wrong.push('dự án');
+  if (assignSel && !/Chọn nhân viên/.test((await selectedText(assignSel)) || '')) wrong.push('người phụ trách');
   if (desc && (await f.description.inputValue()).trim() !== desc.trim()) wrong.push('mô tả');
   if (wrong.length) {
     await snapshot(page, 'form-tao-sai');
