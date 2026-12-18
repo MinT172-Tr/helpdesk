@@ -31,7 +31,17 @@ const NUDGE_GAP_MIN = 5; // nhắc cùng 1 người tối đa 1 lần / 5 phút 
 const lastNudge = toId => db.prepare(`SELECT n.created_at, n.devices, u.display_name, u.username FROM team_nudges n
   JOIN users u ON u.id = n.from_id WHERE n.to_id = ? ORDER BY n.id DESC LIMIT 1`).get(toId) || null;
 
-function member(u) {
+/** Số liệu trong khoảng ngày [from, to] (theo ngày tạo / ngày hoàn thành). */
+function periodOf(u, { from, to }) {
+  const one = (sql, ...a) => db.prepare(sql).get(u.id, ...a);
+  const created = one('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND substr(created_at,1,10) BETWEEN ? AND ?', from, to).n;
+  const d = one("SELECT COUNT(*) n, AVG((julianday(done_at) - julianday(created_at)) * 24) h FROM tasks WHERE user_id = ? AND status = 'done' AND substr(done_at,1,10) BETWEEN ? AND ? AND done_at >= created_at", from, to);
+  const done = one("SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND status = 'done' AND substr(done_at,1,10) BETWEEN ? AND ?", from, to).n;
+  const pmDone = u.display_name ? db.prepare("SELECT COUNT(*) n FROM pm_tasks WHERE user_id = ? AND assignee = ? AND COALESCE(pending_status, status) = 'Hoàn thành' AND substr(done_at,1,10) BETWEEN ? AND ?").get(u.id, u.display_name, from, to).n : 0;
+  return { created, done, pmDone, avgHours: d.h == null ? null : Math.round(d.h * 10) / 10 };
+}
+
+function member(u, range) {
   const s = stats(u.id);
   const late = lateTasks(u.id);
   const p = myTaskStats(u.id);
@@ -59,15 +69,20 @@ function member(u) {
     // Điểm cần chú ý: dùng để xếp người cần đôn đốc lên đầu
     attention: hd.noReason * 3 + hd.late * 2 + pm.blocked * 2 + hd.stale + pm.urgent,
     nudge: nudge && { at: nudge.created_at, by: nudge.display_name || nudge.username, devices: nudge.devices },
+    period: range ? periodOf(u, range) : null,
   };
 }
 
-export function overview(users) {
-  const members = users.map(member).sort((a, b) => b.attention - a.attention || a.name.localeCompare(b.name, 'vi'));
+export function overview(users, range = null) {
+  const members = users.map(u => member(u, range)).sort((a, b) => b.attention - a.attention || a.name.localeCompare(b.name, 'vi'));
   const sum = f => members.reduce((n, m) => n + f(m), 0);
   return {
     generatedAt: new Date().toISOString(),
+    range,
     totals: {
+      periodCreated: range ? sum(m => m.period.created) : 0,
+      periodDone: range ? sum(m => m.period.done) : 0,
+      periodPmDone: range ? sum(m => m.period.pmDone) : 0,
       people: members.length,
       open: sum(m => m.hd.open + m.pm.open),
       late: sum(m => m.hd.late),

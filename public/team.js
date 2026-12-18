@@ -14,7 +14,8 @@ const num = (n, cls) => (n ? `<b class="tn-${cls}">${n}</b>` : '<span class="mut
 
 window.loadTeam = async function loadTeam() {
   try {
-    teamData = await api('/api/team');
+    const { from, to } = reportRange();
+    teamData = await api(from && to ? `/api/team?from=${from}&to=${to}` : '/api/team');
   } catch (e) {
     $('#teamTable').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
     return;
@@ -23,7 +24,7 @@ window.loadTeam = async function loadTeam() {
 };
 
 function renderTeam() {
-  const { totals: t, members, generatedAt } = teamData;
+  const { totals: t, members, generatedAt, range: generatedRange } = teamData;
   $('#teamNote').textContent = `${t.people} người dùng app · cập nhật ${new Date(generatedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`
     + (t.noDevice ? ` · ${t.noDevice} người chưa bật thông báo (không nhận được lời nhắc)` : '');
   const need = members.filter(m => m.attention > 0 && m.username !== $('#whoami').textContent).length;
@@ -37,13 +38,15 @@ function renderTeam() {
     tile(t.late, 'Hỗ trợ tồn đọng', 'danger', t.late ? `${t.noReason} việc chưa ghi lý do` : 'Không có — tốt') +
     tile(t.stale, 'Ticket đứng yên > 1 giờ', 'warn', t.stale ? 'chưa chuyển trạng thái' : 'Không có — tốt') +
     tile(t.pmUrgent + t.pmBlocked, 'Task dự án cần đôn đốc', 'danger', t.pmUrgent + t.pmBlocked ? `${t.pmUrgent} quá hạn / sắp hạn · ${t.pmBlocked} vướng mắc` : 'Không có — tốt') +
-    tile(t.doneToday, 'Đã xong hôm nay', 'info', `${t.doneThisWeek} yêu cầu hỗ trợ xong tuần này`);
+    (generatedRange
+      ? tile(t.periodDone, 'Hoàn thành trong kỳ', 'info', `${t.periodCreated} tạo mới · ${t.periodPmDone} task dự án xong`)
+      : tile(t.doneToday, 'Đã xong hôm nay', 'info', `${t.doneThisWeek} yêu cầu hỗ trợ xong tuần này`));
 
   if (!members.length) { $('#teamTable').innerHTML = '<div class="empty">Chưa có ai dùng app.</div>'; return; }
   $('#teamTable').innerHTML = `<table class="pm-table team-table">
     <thead><tr>
       <th>Người</th><th class="r">Hỗ trợ mở</th><th class="r">Tồn đọng</th><th class="r">Đứng yên</th>
-      <th class="r">Task dự án</th><th class="r">Xong hôm nay · tuần</th><th>Mở app lần cuối</th><th></th>
+      <th class="r">Task dự án</th><th class="r">${teamData.range ? `Trong kỳ ${vn(teamData.range.from)}–${vn(teamData.range.to)}<div class="muted xs">xong · tạo mới</div>` : 'Xong hôm nay · tuần'}</th><th>Mở app lần cuối</th><th></th>
     </tr></thead>
     <tbody>${members.map(memberRows).join('')}</tbody></table>`;
 }
@@ -61,7 +64,9 @@ function memberRows(m) {
     <td class="r">${num(m.hd.late, 'bad')}${m.hd.noReason ? `<div class="xs tn-bad">${m.hd.noReason} chưa ghi lý do</div>` : ''}</td>
     <td class="r">${num(m.hd.stale, 'warn')}</td>
     <td class="r">${pmCell}</td>
-    <td class="r">${m.hd.doneToday + m.pm.doneToday} · ${m.hd.doneThisWeek}<div class="muted xs">tuần trước ${m.hd.doneLastWeek}</div></td>
+    <td class="r">${m.period
+      ? `${m.period.done} · ${m.period.created}<div class="muted xs">${m.period.avgHours != null ? `TB ${m.period.avgHours} giờ` : ''}${m.period.pmDone ? ` · ${m.period.pmDone} task DA` : ''}</div>`
+      : `${m.hd.doneToday + m.pm.doneToday} · ${m.hd.doneThisWeek}<div class="muted xs">tuần trước ${m.hd.doneLastWeek}</div>`}</td>
     <td>${ago(m.lastSeen)}${nudge}</td>
     <td class="r"><button class="btn small ${m.attention ? '' : 'ghost'}" data-nudge="${m.id}" ${m.devices ? '' : 'disabled title="Người này chưa bật thông báo trên máy nào"'}>Nhắc</button></td>
   </tr>`;
@@ -138,16 +143,17 @@ function reportRange() {
   const now = new Date();
   const monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
   if (p === 'week') return { from: ymd(monday), to: ymd(now) };
-  if (p === 'lastweek') {
-    const f = new Date(monday); f.setDate(f.getDate() - 7);
-    const t = new Date(monday); t.setDate(t.getDate() - 1);
-    return { from: ymd(f), to: ymd(t) };
-  }
+  if (p === 'today') return { from: ymd(now), to: ymd(now) };
   if (p === 'month') return { from: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), to: ymd(now) };
-  if (p === 'lastmonth') return { from: ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)), to: ymd(new Date(now.getFullYear(), now.getMonth(), 0)) };
   return { from: $('#teamFrom').value, to: $('#teamTo').value };
 }
-$('#teamPeriod').addEventListener('change', () => $('#teamCustom').classList.toggle('hidden', $('#teamPeriod').value !== 'custom'));
+const vn = s => s.slice(8, 10) + '/' + s.slice(5, 7);
+$('#teamPeriod').addEventListener('change', () => {
+  $('#teamCustom').classList.toggle('hidden', $('#teamPeriod').value !== 'custom');
+  if ($('#teamPeriod').value !== 'custom') loadTeam();
+});
+$('#teamFrom').addEventListener('change', () => { if ($('#teamFrom').value && $('#teamTo').value) loadTeam(); });
+$('#teamTo').addEventListener('change', () => { if ($('#teamFrom').value && $('#teamTo').value) loadTeam(); });
 $('#teamExport').addEventListener('click', async e => {
   const { from, to } = reportRange();
   if (!from || !to) return alert('Chọn đủ từ ngày và đến ngày.');

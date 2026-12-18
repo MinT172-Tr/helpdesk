@@ -79,7 +79,7 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
   - số việc xong hôm nay và tuần này;
   - lần cuối mở app.
 - Bấm vào một dòng để xem danh sách việc cần chú ý của người đó.
-- **Xuất Excel** (báo cáo định kỳ): chọn kỳ (tuần này / tuần trước / tháng này / tháng trước / tuỳ chọn tối đa 1 năm) rồi bấm **Xuất Excel**. File gồm 6 sheet: *Tổng quan* (6 chỉ số chính so với kỳ trước, điểm nổi bật tự động, xếp hạng nhân sự), *Theo người* (đầy đủ chỉ số từng người), *Phân tích* (xu hướng theo ngày/tuần, mức độ ưu tiên, nguồn, dự án, khách hàng), *Cần xử lý* (danh sách việc tồn đọng / quá hạn / vướng mắc để đôn đốc), *Hỗ trợ - chi tiết* và *Task dự án* (có bộ lọc, in A4 sẵn). Các cột "hiện tại" là số liệu tại lúc xuất file.
+- **Xuất Excel** (báo cáo định kỳ): chọn kỳ (hôm nay / tuần này / tháng này / tùy chọn tối đa 1 năm; đổi kỳ thì số liệu trên màn hình đổi theo) rồi bấm **Xuất Excel**. File gồm 6 sheet: *Tổng quan* (6 chỉ số chính so với kỳ trước, điểm nổi bật tự động, xếp hạng nhân sự), *Theo người* (đầy đủ chỉ số từng người), *Phân tích* (xu hướng theo ngày/tuần, mức độ ưu tiên, nguồn, dự án, khách hàng), *Cần xử lý* (danh sách việc tồn đọng / quá hạn / vướng mắc để đôn đốc), *Hỗ trợ - chi tiết* và *Task dự án* (có bộ lọc, in A4 sẵn). Các cột "hiện tại" là số liệu tại lúc xuất file.
 - **Nhắc:** gửi thông báo đẩy "Nhắc việc từ <tên bạn>" tới mọi máy đã bật thông báo của người đó. Để trống lời nhắc thì app tự soạn theo việc tồn đọng. Mỗi người tối đa 1 lần / 5 phút.
   - Người chưa bấm **Bật thông báo** trên máy nào thì không nhận được lời nhắc (nút Nhắc bị mờ).
   - **Nhắc người còn tồn đọng:** gửi cho mọi người có việc cần chú ý (trừ chính bạn).

@@ -274,7 +274,13 @@ app.get('/api/auth/me', (req, res) => res.json({
 
 // ---------- Đội nhóm (chỉ tài khoản trong MANAGERS) ----------
 const managerOnly = (req, res, next) => (team.isManager(req.user) ? next() : res.status(403).json({ error: 'Chỉ quản lý mới xem được bảng đội nhóm' }));
-app.get('/api/team', managerOnly, wrap((req, res) => res.json(team.overview(activeUsers()))));
+app.get('/api/team', managerOnly, wrap((req, res) => {
+  let range = null;
+  if (req.query.from || req.query.to) {
+    try { range = parseRange(req.query.from, req.query.to); } catch (e) { return res.status(400).json({ error: e.message }); }
+  }
+  res.json(team.overview(activeUsers(), range));
+}));
 app.get('/api/team/export.xlsx', managerOnly, wrap(async (req, res) => {
   let range;
   try { range = parseRange(req.query.from, req.query.to); } catch (e) { return res.status(400).json({ error: e.message }); }

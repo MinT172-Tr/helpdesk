@@ -721,7 +721,7 @@ body[data-view="dashboard"] .greeting { display: none; }
 
 /* ---------- Đội nhóm (quản lý) ---------- */
 .team-actions { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
-.team-actions select, .team-actions input[type=date] { font: inherit; padding: 6px 8px; border: 1px solid var(--line, #d0d7de); border-radius: 6px; background: var(--card, #fff); color: inherit; }
+.team-actions select, .team-actions input[type=date] { width: auto; min-height: 36px; font: inherit; padding: 6px 8px; border: 1px solid var(--line, #d0d7de); border-radius: 6px; background: var(--card, #fff); color: inherit; }
 .team-table { font-variant-numeric: tabular-nums; }
 .team-table th.r, .team-table td.r { text-align: right; }
 .team-table .xs { font-size: var(--fs-xs); margin-top: 2px; }
