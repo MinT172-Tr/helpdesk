@@ -70,20 +70,6 @@ npm run public       # tải cloudflared (lần đầu) và in ra link https://x
 - Yêu cầu: server ra được internet (tới dịch vụ đẩy của Google, Microsoft…). Nội dung thông báo được mã hoá đầu cuối.
 - Khoá gửi thông báo nằm ở `data/vapid.json`. **Khi chuyển server, mang theo file này** để các máy không phải bật lại.
 
-## Bot Zalo cho nhóm nội bộ
-Kinh doanh nhắn `@BOT <nội dung>` trong nhóm Zalo → bot tạo thẻ trên easyhrm **chưa có người phụ trách**, rồi báo mã thẻ vào nhóm. Ai nhận xử lý thì vào easyhrm (helpdesk-kanban) tự nhận; thẻ về app của người đó ở lượt đọc ngược kế tiếp (tối đa 15 phút, hoặc bấm đồng bộ). `ZALO_TICKET_USER` chỉ là tài khoản dùng để tạo thẻ, không phải người nhận việc.
-- **Cài đặt:** tạo bot ở bot.zaloplatforms.com, đặt vào `.env`: `ZALO_BOT_TOKEN`, `ZALO_WEBHOOK_SECRET` (chuỗi ngẫu nhiên 8–256 ký tự tự đặt), `ZALO_TICKET_USER`, `ZALO_BOT_NAMES` (tên bot hiện trong nhóm khi @). Khởi động lại server rồi:
-  ```powershell
-  npm run zalo                # kiểm tra token; cho biết bot có vào được nhóm không (can_join_groups)
-  npm run zalo -- --set       # đăng ký webhook về link public của app (lấy từ Tailscale)
-  npm run zalo -- --off       # gỡ webhook
-  ```
-  Thêm bot vào nhóm, @BOT một lần: mã nhóm sẽ hiện trong `data/server.log`. Điền vào `ZALO_GROUP_IDS` rồi khởi động lại.
-- **Sau khi tạo thẻ,** nội dung tin và ảnh được xoá khỏi app (chỉ còn trên easyhrm). Bot nhắn 2 tin vào nhóm cho mỗi yêu cầu: "đã nhận" và "đã tạo thẻ <mã>"; mỗi tin tính vào hạn mức tin nhắn hằng tháng của bot.
-- **Bot làm gì:** chỉ xử lý tin có `@BOT` (chữ hoặc ảnh có chú thích). AI (SDS-AI) điền tiêu đề, khách hàng, ưu tiên; không có AI thì lấy câu đầu làm tiêu đề, khách hàng "Chưa rõ khách hàng". Ảnh được tải về và đính kèm vào thẻ. Người nhận được thông báo đẩy nếu đã bật.
-- **An toàn:** webhook chỉ nhận khi đúng header `X-Bot-Api-Secret-Token`; chỉ nhóm trong `ZALO_GROUP_IDS`; không xử lý tin trùng (Zalo gửi lại); tối đa 10 yêu cầu / phút. Nội dung tin chỉ là dữ liệu, bot không thực hiện lệnh nào trong tin.
-- **Giới hạn:** tài liệu Zalo chưa nói rõ bot có nhận mọi tin trong nhóm hay chỉ tin @mention, và `can_join_groups` của bot phải là true. Tin ảnh phải có chú thích chứa `@BOT`.
-
 ## Tab Đội nhóm (cho quản lý)
 - Bật bằng `MANAGERS=minhnn,...` trong `.env` (tài khoản easyhrm, cách nhau dấu phẩy). Chỉ những tài khoản này thấy tab **Đội nhóm**.
 - Mỗi người một dòng, người cần đôn đốc lên đầu:
@@ -93,6 +79,7 @@ Kinh doanh nhắn `@BOT <nội dung>` trong nhóm Zalo → bot tạo thẻ trên
   - số việc xong hôm nay và tuần này;
   - lần cuối mở app.
 - Bấm vào một dòng để xem danh sách việc cần chú ý của người đó.
+- **Xuất Excel** (báo cáo định kỳ): chọn kỳ (tuần này / tuần trước / tháng này / tháng trước / tuỳ chọn tối đa 1 năm) rồi bấm **Xuất Excel**. File gồm 6 sheet: *Tổng quan* (6 chỉ số chính so với kỳ trước, điểm nổi bật tự động, xếp hạng nhân sự), *Theo người* (đầy đủ chỉ số từng người), *Phân tích* (xu hướng theo ngày/tuần, mức độ ưu tiên, nguồn, dự án, khách hàng), *Cần xử lý* (danh sách việc tồn đọng / quá hạn / vướng mắc để đôn đốc), *Hỗ trợ - chi tiết* và *Task dự án* (có bộ lọc, in A4 sẵn). Các cột "hiện tại" là số liệu tại lúc xuất file.
 - **Nhắc:** gửi thông báo đẩy "Nhắc việc từ <tên bạn>" tới mọi máy đã bật thông báo của người đó. Để trống lời nhắc thì app tự soạn theo việc tồn đọng. Mỗi người tối đa 1 lần / 5 phút.
   - Người chưa bấm **Bật thông báo** trên máy nào thì không nhận được lời nhắc (nút Nhắc bị mờ).
   - **Nhắc người còn tồn đọng:** gửi cho mọi người có việc cần chú ý (trừ chính bạn).

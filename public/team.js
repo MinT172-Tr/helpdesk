@@ -130,3 +130,42 @@ $('#teamRemindAll').addEventListener('click', async e => {
   if (fails.length) alert(fails.join('\n'));
   loadTeam();
 });
+
+// ---- Xuất báo cáo Excel theo kỳ ----
+function reportRange() {
+  const p = $('#teamPeriod').value;
+  const ymd = d => d.toLocaleDateString('en-CA');
+  const now = new Date();
+  const monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  if (p === 'week') return { from: ymd(monday), to: ymd(now) };
+  if (p === 'lastweek') {
+    const f = new Date(monday); f.setDate(f.getDate() - 7);
+    const t = new Date(monday); t.setDate(t.getDate() - 1);
+    return { from: ymd(f), to: ymd(t) };
+  }
+  if (p === 'month') return { from: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), to: ymd(now) };
+  if (p === 'lastmonth') return { from: ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)), to: ymd(new Date(now.getFullYear(), now.getMonth(), 0)) };
+  return { from: $('#teamFrom').value, to: $('#teamTo').value };
+}
+$('#teamPeriod').addEventListener('change', () => $('#teamCustom').classList.toggle('hidden', $('#teamPeriod').value !== 'custom'));
+$('#teamExport').addEventListener('click', async e => {
+  const { from, to } = reportRange();
+  if (!from || !to) return alert('Chọn đủ từ ngày và đến ngày.');
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = 'Đang xuất…';
+  try {
+    const res = await fetch(`/api/team/export.xlsx?from=${from}&to=${to}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: `bao-cao-doi-nhom_${from}_${to}.xlsx` });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (err) {
+    alert(`Không xuất được: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+});

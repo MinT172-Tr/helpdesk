@@ -9,7 +9,7 @@ import { hasPush, sendToUser } from './push.js';
 
 export const PAUSED_MSG = 'Tạm dừng đồng bộ: giao diện easyhrm vừa thay đổi — việc vẫn lưu trong app, sẽ tự đồng bộ khi ổn';
 /** server.js gán: chạy kiểm tra giao diện easyhrm khi đồng bộ gặp lỗi (có giãn cách). */
-export const syncHooks = { suspect: () => {}, pushed: () => {}, pushFailed: () => {} };
+export const syncHooks = { suspect: () => {} };
 
 let running = false;
 let again = false;
@@ -125,11 +125,9 @@ async function syncUser(browser, userId, ids) {
         if (db.getTask(userId, id)?.sync_status !== 'syncing') delete fields.sync_status;
         db.setSync(id, fields);
         db.markNotesSynced(id);
-        if (task.origin === 'zalo' && r.ref) Promise.resolve(syncHooks.pushed(task, r.ref)).catch(e => console.warn('[zalo]', e.message));
       } catch (e) {
         const msg = String(e.message || e).split('\n')[0].slice(0, 300);
         db.setSync(id, { sync_status: 'error', sync_error: msg });
-        if (task.origin === 'zalo') Promise.resolve(syncHooks.pushFailed(task)).catch(() => {});
         syncState.errors[userId] = msg;
         syncHooks.suspect(e);
       }

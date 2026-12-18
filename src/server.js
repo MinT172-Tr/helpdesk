@@ -21,7 +21,7 @@ import * as mt from './meetings.js';
 import * as files from './files.js';
 import { aiEnabled, extractTicket } from './ai.js';
 import * as team from './team.js';
-import * as zalo from './zalo.js';
+import { buildReport, parseRange } from './teamReport.js';
 
 const PORT = Number(process.env.PORT || 5080);
 // Mặc định chỉ localhost. Đặt HOST=0.0.0.0 để đồng nghiệp trong mạng LAN dùng chung (nên đặt sau HTTPS).
@@ -249,8 +249,6 @@ function isLocalRequest(req) {
     && !h['tailscale-user-login'] && !h['tailscale-funnel-request'];
 }
 
-// Bot Zalo (nhóm nội bộ): không dùng phiên đăng nhập, xác thực bằng header bí mật X-Bot-Api-Secret-Token
-app.post('/webhook/zalo', zalo.webhook);
 
 // Mọi /api phía dưới cần đăng nhập
 const localSeen = new Map(); // userId → lần ghi gần nhất (giảm ghi DB)
@@ -277,6 +275,14 @@ app.get('/api/auth/me', (req, res) => res.json({
 // ---------- Đội nhóm (chỉ tài khoản trong MANAGERS) ----------
 const managerOnly = (req, res, next) => (team.isManager(req.user) ? next() : res.status(403).json({ error: 'Chỉ quản lý mới xem được bảng đội nhóm' }));
 app.get('/api/team', managerOnly, wrap((req, res) => res.json(team.overview(activeUsers()))));
+app.get('/api/team/export.xlsx', managerOnly, wrap(async (req, res) => {
+  let range;
+  try { range = parseRange(req.query.from, req.query.to); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const buf = await buildReport(activeUsers(), range, req.user.display_name || req.user.username);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="bao-cao-doi-nhom_${range.from}_${range.to}.xlsx"`);
+  res.send(Buffer.from(buf));
+}));
 app.post('/api/team/:id/remind', managerOnly, wrap(async (req, res) => {
   const target = activeUsers().find(u => u.id === idOf(req));
   if (!target) return res.status(404).json({ error: 'Không tìm thấy người dùng' });
